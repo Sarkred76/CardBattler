@@ -79,9 +79,15 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ init_data: initData }),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.detail || 'Не удалось загрузить коллекцию.');
-      setCards((body as CollectionResponse).cards);
+      const responseText = await response.text();
+      let body: { detail?: string; cards?: Card[] };
+      try {
+        body = JSON.parse(responseText) as { detail?: string; cards?: Card[] };
+      } catch {
+        throw new Error(`Сервер вернул не JSON (HTTP ${response.status}). Проверьте логи backend.`);
+      }
+      if (!response.ok) throw new Error(body.detail || `Не удалось загрузить коллекцию (HTTP ${response.status}).`);
+      setCards(Array.isArray(body.cards) ? body.cards : []);
       setPage(0);
     } catch (error) {
       setCollectionError(error instanceof Error ? error.message : 'Ошибка загрузки коллекции.');
