@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import os
+import hashlib
 from pathlib import Path
 from typing import Any
+from io import BytesIO
+from urllib.request import Request, urlopen
+from urllib.parse import quote, urlparse
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Query, status
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import Response
+from PIL import Image
 from pydantic import BaseModel, Field
 from .telegram_auth import TelegramAuthError, verify_init_data
 
@@ -14,6 +20,10 @@ app = FastAPI(title="Card Battler Mini App API", version="0.1.0")
 
 
 class TelegramAuthRequest(BaseModel):
+    init_data: str = Field(min_length=1, max_length=16_384)
+
+
+class CollectionRequest(BaseModel):
     init_data: str = Field(min_length=1, max_length=16_384)
 
 
@@ -95,6 +105,232 @@ def read_existing_bot_player(telegram_user_id: str) -> dict[str, Any] | None:
 
     profile = row[0]
     return profile if isinstance(profile, dict) else None
+
+
+def verify_miniapp_user(init_data: str) -> tuple[str, dict[str, Any]]:
+    """Validate Telegram initData and return the existing admin profile."""
+    try:
+        verified = verify_init_data(
+            init_data,
+            get_bot_token(),
+            max_age_seconds=int(os.getenv("MAX_INIT_DATA_AGE_SECONDS", "86400")),
+        )
+    except TelegramAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Некорректно задан MAX_INIT_DATA_AGE_SECONDS.",
+        ) from exc
+
+    user_id = str(verified["user"]["id"])
+    profile = read_existing_bot_player(user_id)
+    if profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Профиль не найден. Сначала откройте бота и отправьте ему команду /start.",
+        )
+    return user_id, profile
+
+
+def read_card_catalogue() -> list[dict[str, Any]]:
+    """Read the canonical card catalogue from the bot's cards table."""
+    try:
+        from psycopg import connect
+
+        with connect(get_database_conninfo()) as conn:
+            rows = conn.execute("SELECT id, data FROM cards ORDER BY id ASC").fetchall()
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        print(f"PostgreSQL card read failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Не удалось загрузить каталог карточек.",
+        ) from exc
+
+    result: list[dict[str, Any]] = []
+    for row_id, raw in rows:
+        card = raw if isinstance(raw, dict) else {}
+        card_id = card.get("id", row_id)
+        try:
+            card_id = int(card_id)
+        except (TypeError, ValueError):
+            continue
+        result.append({
+            "id": card_id,
+            "title": str(card.get("title") or f"Карточка #{card_id}"),
+            "rarity": str(card.get("rarity") or "Unknown"),
+            "media_type": str(card.get("media_type") or "photo"),
+            "media_source": str(card.get("media_source") or "url"),
+            "image_url": str(card.get("image_url") or ""),
+            "has_file": bool(card.get("file_id")),
+        })
+    result.sort(key=lambda item: item["id"])
+    return result
+
+
+@app.post("/api/collection")
+def get_collection(payload: CollectionRequest) -> dict[str, Any]:
+    """Return the complete catalogue and this player's card counts."""
+    user_id, profile = verify_miniapp_user(payload.init_data)
+    owned = profile.get("cards", [])
+    if not isinstance(owned, list):
+        owned = []
+    counts: dict[int, int] = {}
+    for value in owned:
+        try:
+            card_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        counts[card_id] = counts.get(card_id, 0) + 1
+
+    cards = read_card_catalogue()
+    for card in cards:
+        card["count"] = counts.get(card["id"], 0)
+        # Highlight cards are intentionally not rendered until their game media
+        # format is supported. Do not request or transfer their original files.
+        if card["rarity"].strip().lower() == "highlight":
+            card["image_url"] = ""
+            card["unavailable"] = True
+        else:
+            card["unavailable"] = False
+            auth_query = quote(payload.init_data, safe="")
+            if card["media_type"].lower() in {"animation", "video"}:
+                if card["media_source"] == "file_id" and card["has_file"]:
+                    card["image_url"] = f"/api/cards/{card['id']}/media?init_data={auth_query}"
+            elif card["image_url"] or (card["media_source"] == "file_id" and card["has_file"]):
+                card["image_url"] = f"/api/cards/{card['id']}/thumbnail?init_data={auth_query}"
+        card.pop("has_file", None)
+        card.pop("media_source", None)
+    return {"ok": True, "player_id": user_id, "cards": cards}
+
+
+@app.get("/api/cards/{card_id}/media")
+def get_card_media(card_id: int, init_data: str = Query(..., min_length=1, max_length=16_384)) -> Response:
+    """Proxy Telegram-hosted card media without exposing the bot token."""
+    verify_miniapp_user(init_data)
+    try:
+        from psycopg import connect
+
+        with connect(get_database_conninfo()) as conn:
+            row = conn.execute("SELECT data FROM cards WHERE id = %s", (card_id,)).fetchone()
+        if not row or not isinstance(row[0], dict):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Карточка не найдена.")
+        card = row[0]
+        file_id = card.get("file_id") if card.get("media_source") == "file_id" else None
+        if not file_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Медиафайл не найден.")
+
+        token = get_bot_token()
+        api_request = Request(
+            f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}",
+            headers={"User-Agent": "CardArenaMiniApp/1.0"},
+        )
+        with urlopen(api_request, timeout=15) as response:
+            import json
+            file_info = json.loads(response.read().decode("utf-8"))
+        if not file_info.get("ok") or not file_info.get("result", {}).get("file_path"):
+            raise RuntimeError("Telegram не вернул путь к медиафайлу")
+        file_path = file_info["result"]["file_path"]
+        media_request = Request(
+            f"https://api.telegram.org/file/bot{token}/{file_path}",
+            headers={"User-Agent": "CardArenaMiniApp/1.0"},
+        )
+        with urlopen(media_request, timeout=25) as response:
+            content = response.read()
+            content_type = response.headers.get("Content-Type", "application/octet-stream")
+        return Response(content, media_type=content_type, headers={"Cache-Control": "private, max-age=300"})
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        print(f"Telegram media proxy failed for card {card_id}: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Не удалось загрузить изображение карточки из Telegram.",
+        ) from exc
+
+
+def _load_original_card_image(card: dict[str, Any], card_id: int) -> bytes:
+    """Fetch original image bytes from Telegram or the card's configured URL."""
+    if card.get("media_source") == "file_id" and card.get("file_id"):
+        import json
+
+        token = get_bot_token()
+        api_request = Request(
+            f"https://api.telegram.org/bot{token}/getFile?file_id={quote(str(card['file_id']), safe='')}"
+        )
+        with urlopen(api_request, timeout=15) as response:
+            file_info = json.loads(response.read().decode("utf-8"))
+        file_path = file_info.get("result", {}).get("file_path") if file_info.get("ok") else None
+        if not file_path:
+            raise RuntimeError("Telegram не вернул путь к изображению")
+        media_request = Request(f"https://api.telegram.org/file/bot{token}/{file_path}")
+        with urlopen(media_request, timeout=25) as response:
+            return response.read()
+
+    image_url = str(card.get("image_url") or "").strip()
+    parsed = urlparse(image_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(status_code=404, detail="У карточки нет изображения.")
+    request = Request(image_url, headers={"User-Agent": "CardArenaMiniApp/1.0"})
+    with urlopen(request, timeout=20) as response:
+        return response.read()
+
+
+def _thumbnail_cache_path(card_id: int, card: dict[str, Any]) -> Path:
+    source_key = str(card.get("file_id") or card.get("image_url") or card_id)
+    digest = hashlib.sha256(f"{card_id}:{source_key}".encode("utf-8")).hexdigest()
+    cache_dir = Path(os.getenv("THUMBNAIL_CACHE_DIR", "/tmp/card_battler_thumbnails"))
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir / f"{digest}.webp"
+
+
+@app.get("/api/cards/{card_id}/thumbnail")
+def get_card_thumbnail(
+    card_id: int, init_data: str = Query(..., min_length=1, max_length=16_384)
+) -> Response:
+    """Return a cached, resized WebP thumbnail for a regular card image."""
+    verify_miniapp_user(init_data)
+    try:
+        from psycopg import connect
+
+        with connect(get_database_conninfo()) as conn:
+            row = conn.execute("SELECT data FROM cards WHERE id = %s", (card_id,)).fetchone()
+        if not row or not isinstance(row[0], dict):
+            raise HTTPException(status_code=404, detail="Карточка не найдена.")
+        card = row[0]
+        if str(card.get("rarity") or "").strip().lower() == "highlight":
+            raise HTTPException(status_code=404, detail="Карточки Highlight пока недоступны.")
+
+        cache_path = _thumbnail_cache_path(card_id, card)
+        if cache_path.is_file():
+            image_bytes = cache_path.read_bytes()
+        else:
+            original = _load_original_card_image(card, card_id)
+            with Image.open(BytesIO(original)) as image:
+                image.thumbnail((320, 448), Image.Resampling.LANCZOS)
+                if image.mode not in ("RGB", "RGBA"):
+                    image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+                output = BytesIO()
+                image.save(output, format="WEBP", quality=78, method=5)
+                image_bytes = output.getvalue()
+            temporary_path = cache_path.with_suffix(".tmp")
+            temporary_path.write_bytes(image_bytes)
+            temporary_path.replace(cache_path)
+
+        return Response(
+            image_bytes,
+            media_type="image/webp",
+            headers={"Cache-Control": "private, max-age=86400", "Vary": "Authorization"},
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        print(f"Thumbnail generation failed for card {card_id}: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(
+            status_code=502, detail="Не удалось подготовить миниатюру карточки."
+        ) from exc
 
 
 @app.get("/health")
