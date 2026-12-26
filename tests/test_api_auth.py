@@ -49,6 +49,24 @@ class ApiAuthTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 403)
 
+    def test_collection_counts_duplicates_and_returns_catalogue(self):
+        client = TestClient(app)
+        catalogue = [
+            {"id": 1, "title": "First", "rarity": "Common", "media_type": "photo", "media_source": "url", "image_url": "https://example.test/1.jpg", "has_file": False},
+            {"id": 2, "title": "Second", "rarity": "Rare", "media_type": "photo", "media_source": "url", "image_url": "https://example.test/2.jpg", "has_file": False},
+        ]
+        with patch("backend.main.verify_miniapp_user", return_value=("123456", {"cards": [2, 2, 5]})), patch(
+            "backend.main.read_card_catalogue", return_value=catalogue
+        ):
+            response = client.post("/api/collection", json={"init_data": "valid-init-data"})
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual([card["id"] for card in body["cards"]], [1, 2])
+        self.assertEqual(body["cards"][0]["count"], 0)
+        self.assertEqual(body["cards"][1]["count"], 2)
+        self.assertNotIn("media_source", body["cards"][0])
+
 
 if __name__ == "__main__":
     unittest.main()
