@@ -187,7 +187,7 @@ def get_collection(payload: CollectionRequest) -> dict[str, Any]:
     for card in cards:
         card["count"] = counts.get(card["id"], 0)
         if card["media_source"] == "file_id" and card["has_file"]:
-            card["image_url"] = f"/api/cards/{card['id']}/media?init_data={quote(init_data, safe='')}"
+            card["image_url"] = f"/api/cards/{card['id']}/media?init_data={quote(payload.init_data, safe='')}"
         card.pop("has_file", None)
         card.pop("media_source", None)
     return {"ok": True, "player_id": user_id, "cards": cards}
