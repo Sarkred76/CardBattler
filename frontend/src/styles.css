@@ -129,3 +129,80 @@ h1, h2, p { margin-top: 0; }
   .hero-art { right: -95px; opacity: .48; }
   .player-chip { gap: 5px; padding: 7px; font-size: 7px; }
 }
+
+/* Collection view */
+.active-menu-card { opacity: 1; cursor: pointer; transition: border-color .2s ease, transform .2s ease, background .2s ease; }
+.active-menu-card:hover { border-color: rgba(241,216,156,.65); transform: translateY(-2px); background: linear-gradient(135deg, rgba(48,43,43,.98), rgba(24,28,39,.99)); }
+.active-menu-card .menu-arrow { color: var(--gold-bright); }
+.collection-screen { padding-top: 24px; }
+.collection-heading { position: relative; margin-bottom: 22px; text-align: center; }
+.collection-heading .eyebrow { margin: 8px 0 5px; }
+.collection-heading h1 { margin: 0; color: #f2eee5; font-family: 'Marcellus', Georgia, serif; font-size: clamp(27px, 6vw, 36px); font-weight: 400; }
+.back-button { position: absolute; top: 0; left: 0; padding: 8px 11px; border: 1px solid rgba(215,184,117,.25); border-radius: 4px; color: #d9c79e; background: rgba(215,184,117,.055); font-size: 10px; cursor: pointer; }
+.collection-subtitle { margin: 8px 0 0; color: #9298a5; font-size: 11px; }
+.collection-subtitle b { color: var(--gold-bright); }
+.collection-layout { display: grid; grid-template-columns: 142px minmax(0, 1fr); gap: 14px; align-items: start; }
+.collection-sidebar { padding: 13px 10px; border: 1px solid rgba(215,184,117,.2); border-radius: 5px; background: linear-gradient(155deg, rgba(32,35,47,.95), rgba(19,23,33,.96)); }
+.filter-title { margin-bottom: 15px; color: var(--gold); font-size: 8px; font-weight: 700; letter-spacing: .16em; }
+.filter-label { display: block; margin: 11px 0 5px; color: #9da2ad; font-size: 9px; }
+.collection-sidebar select { width: 100%; padding: 8px 5px; border: 1px solid rgba(215,184,117,.22); border-radius: 3px; outline: none; color: #e8e1d3; background: #1b202c; font-size: 9px; }
+.collection-sidebar select:focus { border-color: rgba(241,216,156,.7); }
+.collection-sidebar option { background: #1b202c; }
+.collection-total { display: flex; flex-direction: column; gap: 3px; margin-top: 19px; padding-top: 12px; border-top: 1px solid rgba(215,184,117,.14); color: #828996; font-size: 9px; }
+.collection-total b { color: var(--gold-bright); font-family: 'Marcellus', Georgia, serif; font-size: 23px; font-weight: 400; }
+.collection-content { min-width: 0; }
+.cards-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px 7px; }
+.collection-card-item { min-width: 0; overflow: hidden; padding: 5px 5px 7px; border: 1px solid rgba(215,184,117,.23); border-radius: 4px; background: linear-gradient(155deg, rgba(34,37,48,.98), rgba(19,23,33,.98)); text-align: center; }
+.card-artwork { position: relative; width: 100%; aspect-ratio: 3 / 4; overflow: hidden; border: 1px solid rgba(215,184,117,.3); border-radius: 3px; background: radial-gradient(circle at 50% 35%, rgba(177,139,79,.2), transparent 58%), #141925; }
+.card-artwork img, .card-artwork video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.card-placeholder { display: grid; width: 100%; height: 100%; place-items: center; color: rgba(215,184,117,.45); font-size: 27px; }
+.card-id { position: absolute; top: 3px; left: 3px; padding: 2px 4px; border-radius: 2px; color: #f2e7ce; background: rgba(8,11,17,.78); font-size: 7px; }
+.card-title { overflow: hidden; margin-top: 6px; color: #e8e2d6; font-family: 'Marcellus', Georgia, serif; font-size: 9px; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+.card-rarity { overflow: hidden; margin-top: 3px; color: var(--gold); font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
+.card-quantity { margin-top: 6px; color: #9da2ad; font-size: 8px; white-space: nowrap; }
+.card-quantity b { color: #e8d09a; font-weight: 700; }
+.not-owned .card-artwork img, .not-owned .card-artwork video { filter: grayscale(1) brightness(.58); }
+.not-owned { border-color: rgba(150,155,165,.16); }
+.not-owned .card-title, .not-owned .card-rarity { color: #737985; }
+.not-owned .card-quantity b { color: #9ba0a9; }
+.collection-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 17px; }
+.collection-pagination button { display: grid; width: 38px; height: 34px; place-items: center; border: 1px solid rgba(215,184,117,.36); border-radius: 4px; color: var(--gold-bright); background: rgba(215,184,117,.07); font-size: 19px; cursor: pointer; }
+.collection-pagination button:disabled { border-color: rgba(130,136,148,.14); color: #555d6b; background: rgba(130,136,148,.04); cursor: default; }
+.collection-pagination span { color: #8e95a2; font-size: 10px; }
+.collection-pagination b { color: #e6d3aa; }
+.collection-message, .empty-collection { padding: 35px 12px; color: #a4a8b2; font-size: 12px; text-align: center; }
+.collection-error { color: #e2a38e; }
+.collection-error button { display: block; margin: 13px auto 0; padding: 8px 12px; border: 1px solid rgba(215,184,117,.3); border-radius: 3px; color: var(--gold-bright); background: rgba(215,184,117,.07); cursor: pointer; }
+
+@media (max-width: 560px) {
+  .collection-screen { padding-top: 20px; }
+  .collection-layout { grid-template-columns: 1fr; gap: 10px; }
+  .collection-sidebar { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 9px; align-items: end; padding: 10px; }
+  .filter-title { grid-column: 1 / -1; margin: 0; }
+  .filter-label { margin: 3px 0 0; }
+  .collection-sidebar select { min-width: 0; font-size: 9px; }
+  .collection-total { display: none; }
+  .cards-grid { gap: 8px 5px; }
+  .collection-card-item { padding: 3px 3px 6px; }
+  .card-title { font-size: 8px; }
+  .card-rarity { font-size: 6px; }
+  .card-quantity { font-size: 7px; }
+  .back-button { padding: 7px 8px; font-size: 9px; }
+}
+
+
+/* Placeholder for Highlight cards while their media is not used in-game. */
+.card-unavailable {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  color: rgba(255, 255, 255, 0.78);
+  background: linear-gradient(145deg, #24232b, #111116);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: center;
+}

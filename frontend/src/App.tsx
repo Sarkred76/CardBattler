@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 type Player = {
   id: string;
@@ -8,35 +8,49 @@ type Player = {
   cards_count: number;
 };
 
-type AuthResponse = {
-  ok: boolean;
-  player: Player;
+type Card = {
+  id: number;
+  title: string;
+  rarity: string;
+  media_type: string;
+  image_url: string;
+  count: number;
+  unavailable?: boolean;
 };
 
+type AuthResponse = { ok: boolean; player: Player };
 type ScreenState =
   | { status: 'loading' }
   | { status: 'ready'; player: Player }
   | { status: 'error'; message: string };
 
+const PAGE_SIZE = 10;
+const RARITY_ORDER = [
+  'Common', 'Rare', 'Rare Team-up', 'Epic', 'Epic Team-up',
+  'Legendary', 'Legendary Team-up', 'Highlight', 'Limited',
+];
+
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>({ status: 'loading' });
+  const [initData, setInitData] = useState('');
+  const [view, setView] = useState<'home' | 'collection'>('home');
+  const [cards, setCards] = useState<Card[]>([]);
+  const [collectionLoading, setCollectionLoading] = useState(false);
+  const [collectionError, setCollectionError] = useState('');
+  const [page, setPage] = useState(0);
+  const [sortMode, setSortMode] = useState<'id' | 'rarity-asc' | 'rarity-desc'>('id');
+  const [rarityFilter, setRarityFilter] = useState('Все редкости');
 
   useEffect(() => {
     const telegram = window.Telegram?.WebApp;
-
     if (!telegram?.initData) {
-      setScreen({
-        status: 'error',
-        message: 'Открой игру через Telegram-бота, чтобы мы могли проверить твой аккаунт.',
-      });
+      setScreen({ status: 'error', message: 'Открой игру через Telegram-бота, чтобы мы могли проверить твой аккаунт.' });
       return;
     }
-
     telegram.ready();
     telegram.expand();
-
+    setInitData(telegram.initData);
     let cancelled = false;
-
     fetch('/api/auth/telegram', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -44,127 +58,176 @@ export default function App() {
     })
       .then(async (response) => {
         const body = await response.json();
-        if (!response.ok) {
-          throw new Error(body.detail || 'Не удалось выполнить авторизацию.');
-        }
+        if (!response.ok) throw new Error(body.detail || 'Не удалось выполнить авторизацию.');
         return body as AuthResponse;
       })
-      .then((body) => {
-        if (!cancelled) setScreen({ status: 'ready', player: body.player });
-      })
+      .then((body) => { if (!cancelled) setScreen({ status: 'ready', player: body.player }); })
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : 'Неизвестная ошибка авторизации.';
         if (!cancelled) setScreen({ status: 'error', message });
       });
-
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, []);
+
+  const openCollection = async () => {
+    setView('collection');
+    setCollectionLoading(true);
+    setCollectionError('');
+    try {
+      const response = await fetch('/api/collection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ init_data: initData }),
+      });
+      const responseText = await response.text();
+      let body: { detail?: string; cards?: Card[] };
+      try {
+        body = JSON.parse(responseText) as { detail?: string; cards?: Card[] };
+      } catch {
+        throw new Error(`Сервер вернул не JSON (HTTP ${response.status}). Проверьте логи backend.`);
+      }
+      if (!response.ok) throw new Error(body.detail || `Не удалось загрузить коллекцию (HTTP ${response.status}).`);
+      setCards(Array.isArray(body.cards) ? body.cards : []);
+      setPage(0);
+    } catch (error) {
+      setCollectionError(error instanceof Error ? error.message : 'Ошибка загрузки коллекции.');
+    } finally {
+      setCollectionLoading(false);
+    }
+  };
+
+  const rarities = useMemo(() => {
+    const unique = Array.from(new Set(cards.map((card) => card.rarity)));
+    return [...RARITY_ORDER.filter((rarity) => unique.includes(rarity)), ...unique.filter((rarity) => !RARITY_ORDER.includes(rarity)).sort()];
+  }, [cards]);
+
+  const visibleCards = useMemo(() => {
+    const filtered = rarityFilter === 'Все редкости' ? [...cards] : cards.filter((card) => card.rarity === rarityFilter);
+    if (sortMode === 'id') filtered.sort((a, b) => a.id - b.id);
+    else {
+      const direction = sortMode === 'rarity-asc' ? 1 : -1;
+      filtered.sort((a, b) => {
+        const ai = RARITY_ORDER.indexOf(a.rarity);
+        const bi = RARITY_ORDER.indexOf(b.rarity);
+        const ar = ai < 0 ? RARITY_ORDER.length : ai;
+        const br = bi < 0 ? RARITY_ORDER.length : bi;
+        return (ar - br) * direction || a.id - b.id;
+      });
+    }
+    return filtered;
+  }, [cards, rarityFilter, sortMode]);
+
+  const pageCount = Math.max(1, Math.ceil(visibleCards.length / PAGE_SIZE));
+  const pageCards = visibleCards.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   return (
     <main className="app-shell">
       <div className="ambient ambient-one" />
       <div className="ambient ambient-two" />
-
       <header className="topbar">
-        <div className="brand-mark" aria-hidden="true">
-          <span>✦</span>
-        </div>
-        <div className="brand-copy">
-          <span className="brand-kicker">BAT COLLECTION</span>
-          <span className="brand-name">CARD ARENA</span>
-        </div>
+        <div className="brand-mark" aria-hidden="true"><span>✦</span></div>
+        <div className="brand-copy"><span className="brand-kicker">BAT COLLECTION</span><span className="brand-name">CARD ARENA</span></div>
         <div className="online-indicator"><span /> MINI APP</div>
       </header>
 
       {screen.status === 'loading' && (
         <section className="status-panel" aria-live="polite">
-          <div className="loader-emblem">✦</div>
-          <p className="eyebrow">ПОДГОТОВКА К АРЕНЕ</p>
-          <h1>Проверяем аккаунт</h1>
-          <p className="muted">Связываемся с твоим профилем коллекционера…</p>
-          <div className="loading-line"><span /></div>
+          <div className="loader-emblem">✦</div><p className="eyebrow">ПОДГОТОВКА К АРЕНЕ</p><h1>Проверяем аккаунт</h1>
+          <p className="muted">Связываемся с твоим профилем коллекционера…</p><div className="loading-line"><span /></div>
         </section>
       )}
-
       {screen.status === 'error' && (
         <section className="status-panel error-panel" aria-live="polite">
-          <div className="status-icon">!</div>
-          <p className="eyebrow">НЕ УДАЛОСЬ ВОЙТИ</p>
-          <h1>Доступ к арене закрыт</h1>
-          <p className="muted">{screen.message}</p>
-          <p className="hint">После запуска бота командой /start вернись сюда и открой Mini App ещё раз.</p>
+          <div className="status-icon">!</div><p className="eyebrow">НЕ УДАЛОСЬ ВОЙТИ</p><h1>Доступ к арене закрыт</h1>
+          <p className="muted">{screen.message}</p><p className="hint">После запуска бота командой /start вернись сюда и открой Mini App ещё раз.</p>
         </section>
       )}
 
-      {screen.status === 'ready' && (
+      {screen.status === 'ready' && view === 'home' && (
         <>
           <section className="welcome-section">
             <div className="welcome-copy">
               <p className="eyebrow"><span className="eyebrow-line" /> ТВОЯ СЛЕДУЮЩАЯ БИТВА НАЧИНАЕТСЯ ЗДЕСЬ</p>
               <h1>Добро пожаловать,<br /><span>{screen.player.first_name}</span></h1>
               <p className="welcome-subtitle">Собери колоду. Найди соперника. Докажи, что ты достоин арены.</p>
-              <div className="player-chip">
-                <span className="player-chip-icon">♜</span>
-                <span>ПРОФИЛЬ КОЛЛЕКЦИОНЕРА</span>
-                <b>ПОДКЛЮЧЁН</b>
-              </div>
+              <div className="player-chip"><span className="player-chip-icon">♜</span><span>ПРОФИЛЬ КОЛЛЕКЦИОНЕРА</span><b>ПОДКЛЮЧЁН</b></div>
             </div>
-
             <div className="hero-art" aria-hidden="true">
-              <div className="orbit orbit-outer" />
-              <div className="orbit orbit-inner" />
-              <div className="rune rune-top">✧</div>
-              <div className="rune rune-left">✦</div>
-              <div className="rune rune-right">✧</div>
-              <div className="hero-card card-back">
-                <div className="card-inner"><span className="card-glyph">♜</span></div>
-              </div>
-              <div className="hero-card card-front">
-                <div className="card-inner"><span className="card-glyph">⚔</span><span className="card-caption">THE ARENA</span></div>
-              </div>
+              <div className="orbit orbit-outer" /><div className="orbit orbit-inner" /><div className="rune rune-top">✧</div><div className="rune rune-left">✦</div><div className="rune rune-right">✧</div>
+              <div className="hero-card card-back"><div className="card-inner"><span className="card-glyph">♜</span></div></div>
+              <div className="hero-card card-front"><div className="card-inner"><span className="card-glyph">⚔</span><span className="card-caption">THE ARENA</span></div></div>
             </div>
           </section>
-
           <section className="menu-section">
-            <div className="section-heading">
-              <div>
-                <p className="eyebrow">ВЫБЕРИ СВОЙ ПУТЬ</p>
-                <h2>Главное меню</h2>
-              </div>
-              <span className="chapter-label">ГЛАВА I · НАЧАЛО</span>
-            </div>
-
+            <div className="section-heading"><div><p className="eyebrow">ВЫБЕРИ СВОЙ ПУТЬ</p><h2>Главное меню</h2></div><span className="chapter-label">ГЛАВА I · НАЧАЛО</span></div>
             <div className="menu-grid">
               <button className="menu-card battle-card" type="button" disabled aria-disabled="true">
-                <span className="menu-icon battle-icon">⚔</span>
-                <span className="menu-card-copy">
-                  <span className="menu-card-title">Поиск игры</span>
-                  <span className="menu-card-description">Найди достойного противника</span>
-                </span>
-                <span className="coming-soon">СКОРО</span>
-                <span className="menu-arrow">↗</span>
+                <span className="menu-icon battle-icon">⚔</span><span className="menu-card-copy"><span className="menu-card-title">Поиск игры</span><span className="menu-card-description">Найди достойного противника</span></span><span className="coming-soon">СКОРО</span><span className="menu-arrow">↗</span>
               </button>
-
-              <button className="menu-card collection-card" type="button" disabled aria-disabled="true">
-                <span className="menu-icon collection-icon">▤</span>
-                <span className="menu-card-copy">
-                  <span className="menu-card-title">Коллекция</span>
-                  <span className="menu-card-description">Твои карты и будущие колоды</span>
-                </span>
-                <span className="coming-soon">СКОРО</span>
-                <span className="menu-arrow">↗</span>
+              <button className="menu-card collection-card active-menu-card" type="button" onClick={openCollection}>
+                <span className="menu-icon collection-icon">▤</span><span className="menu-card-copy"><span className="menu-card-title">Коллекция</span><span className="menu-card-description">Твои карты и будущие колоды</span></span><span className="menu-arrow">↗</span>
               </button>
             </div>
           </section>
-
-          <footer className="footer">
-            <span>ТВОЯ КОЛЛЕКЦИЯ · ТВОЯ ИСТОРИЯ</span>
-            <span className="footer-divider" />
-            <span>ПРОЕКТ В РАЗРАБОТКЕ</span>
-          </footer>
+          <footer className="footer"><span>ТВОЯ КОЛЛЕКЦИЯ · ТВОЯ ИСТОРИЯ</span><span className="footer-divider" /><span>ПРОЕКТ В РАЗРАБОТКЕ</span></footer>
         </>
+      )}
+
+      {screen.status === 'ready' && view === 'collection' && (
+        <section className="collection-screen">
+          <div className="collection-heading">
+            <button className="back-button" onClick={() => setView('home')} type="button">← В меню</button>
+            <p className="eyebrow">АРХИВ КОЛЛЕКЦИОНЕРА</p>
+            <h1>Моя коллекция</h1>
+            <p className="collection-subtitle">Карточек собрано: <b>{screen.player.cards_count}</b></p>
+          </div>
+
+          {collectionLoading && <div className="collection-message">Загружаем архив карточек…</div>}
+          {collectionError && <div className="collection-message collection-error">{collectionError}<button type="button" onClick={openCollection}>Повторить</button></div>}
+          {!collectionLoading && !collectionError && (
+            <div className="collection-layout">
+              <aside className="collection-sidebar">
+                <div className="filter-title">СОРТИРОВКА</div>
+                <label className="filter-label" htmlFor="sort-cards">Порядок</label>
+                <select id="sort-cards" value={sortMode} onChange={(event) => { setSortMode(event.target.value as typeof sortMode); setPage(0); }}>
+                  <option value="id">По ID карточки</option><option value="rarity-asc">По редкости ↑</option><option value="rarity-desc">По редкости ↓</option>
+                </select>
+                <label className="filter-label" htmlFor="rarity-filter">Редкость</label>
+                <select id="rarity-filter" value={rarityFilter} onChange={(event) => { setRarityFilter(event.target.value); setPage(0); }}>
+                  <option>Все редкости</option>{rarities.map((rarity) => <option key={rarity}>{rarity}</option>)}
+                </select>
+                <div className="collection-total"><span>В каталоге</span><b>{visibleCards.length}</b><span>карточек</span></div>
+              </aside>
+
+              <div className="collection-content">
+                {visibleCards.length === 0 ? <div className="empty-collection">В каталоге пока нет карточек этой редкости.</div> : (
+                  <div className="cards-grid">
+                    {pageCards.map((card) => (
+                      <article className={`collection-card-item ${card.count === 0 ? 'not-owned' : 'owned'}`} key={card.id}>
+                        <div className="card-artwork">
+                          {card.unavailable ? (
+                            <div className="card-unavailable">Недоступно</div>
+                          ) : card.image_url ? (card.media_type === 'animation' && (card.image_url.startsWith('/api/cards/') || /\.(mp4|webm|mov)(\?|$)/i.test(card.image_url)) ? (
+                            <video src={card.image_url} autoPlay muted loop playsInline preload="none" />
+                          ) : <img src={card.image_url} alt={card.title} loading="lazy" decoding="async" />) : <div className="card-placeholder">✦</div>}
+                          <span className="card-id">#{card.id}</span>
+                        </div>
+                        <div className="card-title" title={card.title}>{card.title}</div>
+                        <div className="card-rarity">{card.rarity}</div>
+                        <div className="card-quantity">У вас: <b>{card.count} шт.</b></div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+                <div className="collection-pagination">
+                  <button type="button" onClick={() => setPage((current) => Math.max(0, current - 1))} disabled={page === 0 || visibleCards.length === 0} aria-label="Предыдущая страница">←</button>
+                  <span>Страница <b>{page + 1}</b> из <b>{pageCount}</b></span>
+                  <button type="button" onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))} disabled={page >= pageCount - 1 || visibleCards.length === 0} aria-label="Следующая страница">→</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
       )}
     </main>
   );
