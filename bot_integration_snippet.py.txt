@@ -1,0 +1,40 @@
+ИНТЕГРАЦИЯ С ТЕКУЩИМ main.py — ДОСТУП ТОЛЬКО ДЛЯ АДМИНОВ
+
+1) В существующем блоке from telegram import (...) добавь WebAppInfo:
+
+    WebAppInfo,
+
+2) В проекте бота Amvera добавь переменную окружения:
+
+    MINI_APP_URL=https://АДРЕС-ТВОЕГО-MINI-APP
+
+3) В функции start(), внутри ветки успешного входа существующего игрока,
+   сразу ПОСЛЕ текущего сообщения:
+
+    await update.message.reply_text(welcome_text, reply_markup=reply_markup)
+
+   добавь этот блок ДО return:
+
+    # Показываем кнопку Mini App только администраторам бота.
+    if is_admin(user_id, data):
+        mini_app_url = os.getenv("MINI_APP_URL")
+        if mini_app_url:
+            await update.message.reply_text(
+                "🎮 Тестирование карточной игры",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton(
+                        "Открыть игру",
+                        web_app=WebAppInfo(url=mini_app_url),
+                    )]
+                ]),
+            )
+
+4) ВАЖНО: backend/main.py в этом архиве также изменён. Он повторно проверяет
+   Telegram ID по списку `admins` в таблице `state` PostgreSQL. Поэтому даже
+   если обычный игрок узнает прямую ссылку Mini App, сервер не авторизует его.
+
+5) Текущая проверка использует ровно ту же логику, что и бот:
+   is_admin(user_id, data) -> user_id in data.get("admins", []).
+   Убедитесь, что ваш Telegram ID находится в этом списке.
+
+Не ограничивайтесь скрытием кнопки в Telegram: проверка на backend обязательна.
