@@ -18,7 +18,6 @@ type Card = {
 };
 
 type AuthResponse = { ok: boolean; player: Player };
-type CollectionResponse = { ok: boolean; cards: Card[] };
 type ScreenState =
   | { status: 'loading' }
   | { status: 'ready'; player: Player }
