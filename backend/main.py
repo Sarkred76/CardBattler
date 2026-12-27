@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import hashlib
 import time
+import uuid
+import threading
 from pathlib import Path
 from typing import Any
 from io import BytesIO
@@ -387,6 +389,226 @@ def get_card_thumbnail(
         raise HTTPException(
             status_code=502, detail="Не удалось подготовить миниатюру карточки."
         ) from exc
+
+
+
+# Matchmaking and online presence use dedicated PostgreSQL tables. They are
+# independent from the bot's JSONB tables and safe across multiple API workers.
+_MATCH_SCHEMA_READY = False
+_MATCH_SCHEMA_LOCK = threading.Lock()
+
+
+def _ensure_matchmaking_schema(conn) -> None:
+    global _MATCH_SCHEMA_READY
+    if _MATCH_SCHEMA_READY:
+        return
+    with _MATCH_SCHEMA_LOCK:
+        if _MATCH_SCHEMA_READY:
+            return
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS miniapp_presence (
+                user_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                last_seen DOUBLE PRECISION NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS miniapp_match_queue (
+                user_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                queued_at DOUBLE PRECISION NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS miniapp_match_lobbies (
+                lobby_id TEXT PRIMARY KEY,
+                player1_id TEXT NOT NULL,
+                player1_name TEXT NOT NULL,
+                player2_id TEXT NOT NULL,
+                player2_name TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at DOUBLE PRECISION NOT NULL,
+                finished_at DOUBLE PRECISION
+            )
+        """)
+        _MATCH_SCHEMA_READY = True
+
+
+def _display_player_name(profile: dict[str, Any]) -> str:
+    first = str(profile.get("first_name") or "").strip()
+    last = str(profile.get("last_name") or "").strip()
+    username = str(profile.get("username") or "").strip().lstrip("@")
+    name = " ".join(part for part in (first, last) if part)
+    return name or (f"@{username}" if username else "Игрок")
+
+
+def _touch_presence(conn, user_id: str, display_name: str) -> int:
+    now = time.time()
+    conn.execute(
+        "INSERT INTO miniapp_presence(user_id, display_name, last_seen) VALUES (%s, %s, %s) "
+        "ON CONFLICT(user_id) DO UPDATE SET display_name=EXCLUDED.display_name, last_seen=EXCLUDED.last_seen",
+        (user_id, display_name, now),
+    )
+    conn.execute("DELETE FROM miniapp_presence WHERE last_seen < %s", (now - 60,))
+    # Remove abandoned queue entries when a player closes the Mini App.
+    conn.execute(
+        "DELETE FROM miniapp_match_queue q WHERE NOT EXISTS "
+        "(SELECT 1 FROM miniapp_presence p WHERE p.user_id=q.user_id AND p.last_seen >= %s)",
+        (now - 45,),
+    )
+    return conn.execute(
+        "SELECT count(*) FROM miniapp_presence WHERE last_seen >= %s", (now - 45,)
+    ).fetchone()[0]
+
+
+def _try_match_player(conn, user_id: str) -> None:
+    """Atomically pair this queued player with one other waiting player."""
+    # A transaction-scoped advisory lock serializes pair creation across workers.
+    conn.execute("SELECT pg_advisory_xact_lock(72419031)")
+    current = conn.execute(
+        "SELECT display_name FROM miniapp_match_queue WHERE user_id = %s FOR UPDATE",
+        (user_id,),
+    ).fetchone()
+    if not current:
+        return
+    candidate = conn.execute(
+        "SELECT user_id, display_name FROM miniapp_match_queue "
+        "WHERE user_id <> %s ORDER BY queued_at, user_id FOR UPDATE SKIP LOCKED LIMIT 1",
+        (user_id,),
+    ).fetchone()
+    if not candidate:
+        return
+    opponent_id, opponent_name = candidate
+    lobby_id = str(uuid.uuid4())
+    now = time.time()
+    conn.execute(
+        "INSERT INTO miniapp_match_lobbies "
+        "(lobby_id, player1_id, player1_name, player2_id, player2_name, status, created_at) "
+        "VALUES (%s, %s, %s, %s, %s, 'active', %s)",
+        (lobby_id, user_id, current[0], opponent_id, opponent_name, now),
+    )
+    conn.execute(
+        "DELETE FROM miniapp_match_queue WHERE user_id IN (%s, %s)",
+        (user_id, opponent_id),
+    )
+
+
+def _match_status(conn, user_id: str) -> dict[str, Any]:
+    lobby = conn.execute(
+        "SELECT lobby_id, player1_id, player1_name, player2_id, player2_name "
+        "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
+        "ORDER BY created_at DESC LIMIT 1",
+        (user_id, user_id),
+    ).fetchone()
+    if lobby:
+        lobby_id, p1_id, p1_name, p2_id, p2_name = lobby
+        opponent_name = p2_name if user_id == p1_id else p1_name
+        return {"status": "matched", "lobby_id": lobby_id, "opponent_name": opponent_name}
+    queued = conn.execute(
+        "SELECT 1 FROM miniapp_match_queue WHERE user_id=%s", (user_id,)
+    ).fetchone()
+    return {"status": "searching" if queued else "idle"}
+
+
+class MatchmakingRequest(BaseModel):
+    init_data: str = Field(min_length=1, max_length=16_384)
+
+
+@app.post("/api/presence")
+def update_presence(payload: MatchmakingRequest) -> dict[str, Any]:
+    user_id, profile = verify_miniapp_user(payload.init_data)
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            online = _touch_presence(conn, user_id, _display_player_name(profile))
+        return {"ok": True, "online_count": online}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Presence update failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось обновить список онлайн-игроков.") from exc
+
+
+@app.post("/api/matchmaking/search")
+def start_matchmaking(payload: MatchmakingRequest) -> dict[str, Any]:
+    user_id, profile = verify_miniapp_user(payload.init_data)
+    name = _display_player_name(profile)
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            _touch_presence(conn, user_id, name)
+            # A user already in an active lobby cannot create a second search.
+            existing = _match_status(conn, user_id)
+            if existing["status"] == "matched":
+                return existing
+            conn.execute(
+                "INSERT INTO miniapp_match_queue(user_id, display_name, queued_at) VALUES (%s, %s, %s) "
+                "ON CONFLICT(user_id) DO NOTHING",
+                (user_id, name, time.time()),
+            )
+            _try_match_player(conn, user_id)
+            return _match_status(conn, user_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Matchmaking start failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось начать поиск игры.") from exc
+
+
+@app.post("/api/matchmaking/status")
+def matchmaking_status(payload: MatchmakingRequest) -> dict[str, Any]:
+    user_id, profile = verify_miniapp_user(payload.init_data)
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            _touch_presence(conn, user_id, _display_player_name(profile))
+            _try_match_player(conn, user_id)
+            return _match_status(conn, user_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Matchmaking status failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось проверить поиск игры.") from exc
+
+
+@app.post("/api/matchmaking/cancel")
+def cancel_matchmaking(payload: MatchmakingRequest) -> dict[str, Any]:
+    user_id, _profile = verify_miniapp_user(payload.init_data)
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            conn.execute("DELETE FROM miniapp_match_queue WHERE user_id=%s", (user_id,))
+            return _match_status(conn, user_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Matchmaking cancel failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось отменить поиск.") from exc
+
+
+@app.post("/api/matchmaking/finish")
+def finish_matchmaking_test(payload: MatchmakingRequest) -> dict[str, Any]:
+    user_id, _profile = verify_miniapp_user(payload.init_data)
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            conn.execute(
+                "UPDATE miniapp_match_lobbies SET status='finished', finished_at=%s "
+                "WHERE status='active' AND (player1_id=%s OR player2_id=%s)",
+                (time.time(), user_id, user_id),
+            )
+            conn.execute("DELETE FROM miniapp_match_queue WHERE user_id=%s", (user_id,))
+        return {"ok": True, "status": "finished"}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Matchmaking finish failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось завершить тест матча.") from exc
 
 
 @app.get("/health")
