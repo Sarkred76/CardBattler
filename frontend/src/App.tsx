@@ -83,8 +83,15 @@ function preloadBattleImages(urls: string[]) {
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>({ status: 'loading' });
   const [initData, setInitData] = useState('');
-  const [view, setView] = useState<'home' | 'collection' | 'battle'>('home');
+  const [view, setView] = useState<'home' | 'collection' | 'hero' | 'battle'>('home');
   const [cards, setCards] = useState<Card[]>([]);
+  const [heroCards, setHeroCards] = useState<Card[]>([]);
+  const [selectedHeroId, setSelectedHeroId] = useState<number | null>(null);
+  const [heroLoading, setHeroLoading] = useState(false);
+  const [heroError, setHeroError] = useState('');
+  const [heroSaving, setHeroSaving] = useState(false);
+  const [heroPage, setHeroPage] = useState(0);
+  const [heroNotice, setHeroNotice] = useState('');
   const [collectionLoading, setCollectionLoading] = useState(false);
   const [collectionError, setCollectionError] = useState('');
   const [page, setPage] = useState(0);
@@ -193,6 +200,43 @@ export default function App() {
     } finally {
       setCollectionLoading(false);
     }
+  };
+
+  const openHero = async () => {
+    setView('hero');
+    setHeroLoading(true);
+    setHeroError('');
+    setHeroNotice('');
+    try {
+      const response = await fetch('/api/hero', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ init_data: initData }),
+      });
+      const body = await response.json() as { detail?: string; cards?: Card[]; selected_hero_id?: number | null };
+      if (!response.ok) throw new Error(body.detail || 'Не удалось загрузить героев.');
+      setHeroCards(Array.isArray(body.cards) ? body.cards : []);
+      setHeroPage(0);
+      setSelectedHeroId(typeof body.selected_hero_id === 'number' ? body.selected_hero_id : null);
+    } catch (error) {
+      setHeroError(error instanceof Error ? error.message : 'Ошибка загрузки героев.');
+    } finally { setHeroLoading(false); }
+  };
+
+  const chooseHero = async (cardId: number | null) => {
+    if (heroSaving) return;
+    setHeroSaving(true); setHeroNotice(''); setHeroError('');
+    try {
+      const response = await fetch('/api/hero/select', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ init_data: initData, card_id: cardId }),
+      });
+      const body = await response.json() as { detail?: string; message?: string; selected_hero_id?: number | null };
+      if (!response.ok) throw new Error(body.detail || 'Не удалось сохранить героя.');
+      setSelectedHeroId(typeof body.selected_hero_id === 'number' ? body.selected_hero_id : null);
+      setHeroNotice(body.message || 'Выбор героя сохранён.');
+    } catch (error) {
+      setHeroError(error instanceof Error ? error.message : 'Ошибка сохранения героя.');
+    } finally { setHeroSaving(false); }
   };
 
   const postMatchmaking = async (path: string, extra: Record<string, number | string> = {}) => {
@@ -410,12 +454,14 @@ export default function App() {
   };
 
   const rarities = useMemo(() => {
-    const unique: string[] = Array.from(new Set<string>(cards.map((card) => card.rarity)));
+    const collectionCards = cards.filter((card) => card.rarity.trim().toLowerCase() !== 'limited');
+    const unique: string[] = Array.from(new Set<string>(collectionCards.map((card) => card.rarity)));
     return [...RARITY_ORDER.filter((rarity) => unique.includes(rarity)), ...unique.filter((rarity) => !RARITY_ORDER.includes(rarity)).sort()];
   }, [cards]);
 
   const visibleCards = useMemo(() => {
     const filtered = cards.filter((card) => {
+      if (card.rarity.trim().toLowerCase() === 'limited') return false;
       const rarityMatches = rarityFilter === 'Все редкости' || card.rarity === rarityFilter;
       const canAddToDeck = card.count > 0 && card.stats_available === true && !card.unavailable && card.rarity.toLowerCase() !== 'highlight';
       return rarityMatches && (!onlyDeckEligible || canAddToDeck);
@@ -436,6 +482,8 @@ export default function App() {
 
   const pageCount = Math.max(1, Math.ceil(visibleCards.length / PAGE_SIZE));
   const pageCards = visibleCards.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const heroPageCount = Math.max(1, Math.ceil(heroCards.length / PAGE_SIZE));
+  const heroPageCards = heroCards.slice(heroPage * PAGE_SIZE, (heroPage + 1) * PAGE_SIZE);
 
   useEffect(() => {
     if (screen.status !== 'ready' || !initData) return;
@@ -681,10 +729,65 @@ export default function App() {
               <button className="menu-card collection-card active-menu-card" type="button" onClick={openCollection}>
                 <span className="menu-icon collection-icon">▤</span><span className="menu-card-copy"><span className="menu-card-title">Коллекция</span><span className="menu-card-description">Твои карты и будущие колоды</span></span><span className="menu-arrow">↗</span>
               </button>
+              <button className="menu-card hero-menu-card active-menu-card" type="button" onClick={() => void openHero()}>
+                <span className="menu-icon hero-menu-icon">♜</span><span className="menu-card-copy"><span className="menu-card-title">Герой</span><span className="menu-card-description">Выбери аватар для поля боя</span></span><span className="menu-arrow">↗</span>
+              </button>
             </div>
           </section>
           <footer className="footer"><span>ТВОЯ КОЛЛЕКЦИЯ · ТВОЯ ИСТОРИЯ</span><span className="footer-divider" /><span>ПРОЕКТ В РАЗРАБОТКЕ</span></footer>
         </>
+      )}
+
+      {screen.status === 'ready' && view === 'hero' && (
+        <section className="collection-screen hero-screen">
+          <div className="collection-heading">
+            <button className="back-button" onClick={() => setView('home')} type="button">← В меню</button>
+            <p className="eyebrow">АРХИВ ГЕРОЕВ</p>
+            <h1>Мой герой</h1>
+            <p className="collection-subtitle">Выберите базового героя или одну из своих карт <b>Limited</b> — выбранный герой появится в бою.</p>
+          </div>
+          {heroLoading && <div className="collection-message">Загружаем доступных героев…</div>}
+          {heroError && <div className="collection-message collection-error">{heroError}<button type="button" onClick={() => void openHero()}>Повторить</button></div>}
+          {!heroLoading && !heroError && <>
+            <div className="hero-current-panel">
+              <div className="hero-current-avatar"><img src={selectedHeroId === null ? '/heroes/dc-pd-officer.png' : heroCards.find((card) => card.id === selectedHeroId)?.image_url || '/heroes/dc-pd-officer.png'} alt="Текущий герой" /></div>
+              <div className="hero-current-copy"><span>ТЕКУЩИЙ ГЕРОЙ</span><b>{selectedHeroId === null ? 'DC PD Officer' : heroCards.find((card) => card.id === selectedHeroId)?.title || 'Выбранный герой'}</b><small>{selectedHeroId === null ? 'Бесплатный базовый герой, доступен каждому игроку' : 'Эта карта отображается вместо базового героя в бою'}</small></div>
+              {selectedHeroId !== null && <button className="hero-reset-button" type="button" disabled={heroSaving} onClick={() => void chooseHero(null)}>Вернуть базового</button>}
+            </div>
+            {heroNotice && <p className="hero-notice">{heroNotice}</p>}
+            <div className="cards-grid hero-cards-grid">
+              <article className={`collection-card-item owned hero-card-item hero-base-card${selectedHeroId === null ? ' hero-card-selected' : ''}`}>
+                <button className="card-artwork card-artwork-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)} aria-label="Выбрать DC PD Officer">
+                  <img src="/heroes/dc-pd-officer.png" alt="DC PD Officer" loading="lazy" decoding="async" />
+                  <span className="hero-base-ribbon">БАЗОВЫЙ · БЕСПЛАТНО</span>
+                  {selectedHeroId === null && <span className="hero-selected-mark">✓ ВЫБРАН</span>}
+                </button>
+                <div className="card-title" title="DC PD Officer">DC PD Officer</div>
+                <div className="card-rarity">БАЗОВЫЙ ГЕРОЙ</div>
+                <div className="card-quantity">Доступен каждому игроку</div>
+                <button className="hero-choose-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)}>{selectedHeroId === null ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героем'}</button>
+              </article>
+            </div>
+            {heroCards.length === 0 ? <div className="empty-collection">У вас пока нет карт Limited. Полученные карты этой редкости появятся здесь.</div> : <div className="cards-grid hero-cards-grid">
+              {heroPageCards.map((card) => <article className={`collection-card-item owned hero-card-item${selectedHeroId === card.id ? ' hero-card-selected' : ''}`} key={card.id}>
+                <button className="card-artwork card-artwork-button" type="button" disabled={!card.image_url} onClick={() => void chooseHero(card.id)} aria-label={`Выбрать ${card.title} героем`}>
+                  {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" decoding="async" /> : <span className="card-unavailable">Недоступно</span>}
+                  <span className="card-id">#{card.id}</span>
+                  {selectedHeroId === card.id && <span className="hero-selected-mark">✓ ВЫБРАН</span>}
+                </button>
+                <div className="card-title" title={card.title}>{card.title}</div>
+                <div className="card-rarity">LIMITED</div>
+                <div className="card-quantity">У вас: <b>{card.count} шт.</b></div>
+                <button className="hero-choose-button" type="button" disabled={heroSaving || !card.image_url || selectedHeroId === card.id} onClick={() => void chooseHero(card.id)}>{selectedHeroId === card.id ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героем'}</button>
+              </article>)}
+            </div>}
+            {heroCards.length > PAGE_SIZE && <div className="collection-pagination">
+              <button type="button" onClick={() => setHeroPage((current) => Math.max(0, current - 1))} disabled={heroPage === 0} aria-label="Предыдущая страница героев">←</button>
+              <span>Страница <b>{heroPage + 1}</b> из <b>{heroPageCount}</b></span>
+              <button type="button" onClick={() => setHeroPage((current) => Math.min(heroPageCount - 1, current + 1))} disabled={heroPage >= heroPageCount - 1} aria-label="Следующая страница героев">→</button>
+            </div>}
+          </>}
+        </section>
       )}
 
       {screen.status === 'ready' && view === 'battle' && battleInfo && (
