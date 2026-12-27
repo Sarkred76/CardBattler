@@ -42,6 +42,7 @@ type BattleInfo = {
   game_started: boolean;
   both_players_ready: boolean;
   last_burned_card?: (BattleCard & { event_id: number }) | null;
+  last_attack?: (BattleCard & { event_id: number; attacker_id: string; target_type: 'card' | 'hero'; target_card_id?: number | null }) | null;
 };
 type AuthResponse = { ok: boolean; player: Player };
 type ScreenState =
@@ -124,6 +125,7 @@ export default function App() {
   const burnedEventRef = useRef<number | null>(null);
   const [chargesPulsing, setChargesPulsing] = useState(false);
   const previousBattleRef = useRef<BattleInfo | null>(null);
+  const lastAttackEventRef = useRef<number | null>(null);
   const timeoutTriggeredRef = useRef(false);
   const battleScreenRef = useRef<HTMLElement | null>(null);
   const playerBattleLaneRef = useRef<HTMLDivElement | null>(null);
@@ -309,7 +311,6 @@ export default function App() {
   const submitAttack = async (target: { type: 'card' | 'hero'; id?: number }) => {
     if (!battleInfo || attackingCardId === null || attackAnimating) return;
     setAttackAnimating(true);
-    setMatchError('');
     try {
       const body = await postMatchmaking('/api/matchmaking/attack', {
         attacker_card_id: attackingCardId,
@@ -477,6 +478,39 @@ export default function App() {
     preloadedBattleImagesRef.current = preloadKey;
     preloadBattleImages(urls);
   }, [battleInfo]);
+
+  useEffect(() => {
+    const attack = battleInfo?.last_attack;
+    if (!attack?.event_id || !battleInfo || view !== 'battle') return;
+    if (lastAttackEventRef.current === attack.event_id) return;
+    lastAttackEventRef.current = attack.event_id;
+    // The attacker already sees the locally-triggered strike. Only replay the
+    // synchronized event on the defender's screen.
+    if (attack.attacker_id === screenPlayerIdRef.current) return;
+
+    const source = document.querySelector(`[data-opponent-unit-card="${attack.id}"]`) as HTMLElement | null;
+    const targetSelector = attack.target_type === 'hero'
+      ? '[data-player-hero]'
+      : `[data-attacker-card-id="${attack.target_card_id}"]`;
+    const target = document.querySelector(targetSelector) as HTMLElement | null;
+    const sourceRect = source?.getBoundingClientRect();
+    const targetRect = target?.getBoundingClientRect();
+    const boardRect = battleScreenRef.current?.getBoundingClientRect();
+    if (!boardRect) return;
+    const startX = sourceRect ? sourceRect.left + sourceRect.width / 2 : boardRect.left + boardRect.width / 2;
+    const startY = sourceRect ? sourceRect.top + sourceRect.height / 2 : boardRect.top + boardRect.height * 0.28;
+    const endX = targetRect ? targetRect.left + targetRect.width / 2 : boardRect.left + boardRect.width / 2;
+    const endY = targetRect ? targetRect.top + targetRect.height / 2 : boardRect.top + boardRect.height * 0.72;
+    setAttackFlight({ card: attack, x: startX, y: startY, dx: endX - startX, dy: endY - startY });
+    if (target) {
+      target.classList.remove('battle-impact-flash');
+      void target.offsetWidth;
+      window.setTimeout(() => target.classList.add('battle-impact-flash'), 360);
+      window.setTimeout(() => target.classList.remove('battle-impact-flash'), 1050);
+    }
+    const timer = window.setTimeout(() => setAttackFlight((current) => current?.card.id === attack.id ? null : current), 850);
+    return () => window.clearTimeout(timer);
+  }, [battleInfo?.last_attack?.event_id, view]);
 
   useEffect(() => {
     if (!battleInfo) return;
@@ -654,37 +688,7 @@ export default function App() {
       )}
 
       {screen.status === 'ready' && view === 'battle' && battleInfo && (
-        <section
-          ref={battleScreenRef}
-          className="battle-screen"
-          style={{ position: 'relative' }}
-          aria-label="Поле боя"
-          onContextMenu={(event) => event.preventDefault()}
-          onDragStart={(event) => event.preventDefault()}
-        >
-          {matchError && (
-            <div
-              role="alert"
-              style={{
-                position: 'absolute',
-                top: '55px',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 1000,
-                background: '#8b2020',
-                color: '#fff',
-                padding: '10px 16px',
-                borderRadius: '8px',
-                fontSize: '13px',
-                fontWeight: 700,
-                maxWidth: '90%',
-                textAlign: 'center'
-              }}
-            >
-              {matchError}
-            </div>
-          )}
-
+        <section ref={battleScreenRef} className="battle-screen" style={{ position: 'relative' }} aria-label="Поле боя" onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
           <div className="battle-board">
             <div className="battle-half opponent-half">
               <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
@@ -696,14 +700,14 @@ export default function App() {
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
-                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${attackTarget?.type === 'card' && attackTarget.id === card.id ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} key={card.id}>
+                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${attackTarget?.type === 'card' && attackTarget.id === card.id ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.id} key={card.id}>
                   <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
               </div>
             </div>
             <div className="battle-divider"><span>✦</span><i /></div>
             <div className="battle-half player-half">
-              <div className={`battle-player-hero${battleInfo.player.health <= 0 ? ' hero-shattering' : ''}`}>
+              <div className={`battle-player-hero${battleInfo.player.health <= 0 ? ' hero-shattering' : ''}`} data-player-hero="true">
                 <div className="battle-avatar-wrap">{battleInfo.player.photo_url ? <img src={battleInfo.player.photo_url} alt="Ваша аватарка" draggable={false} /> : <span>♜</span>}</div>
                 <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(3, Math.min(12, 90 / Math.max(1, battleInfo.player.name.length)))}px` }}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>

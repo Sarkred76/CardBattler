@@ -952,11 +952,13 @@ h1, h2, p { margin-top: 0; }
   transform: scale(0.666667);
   transform-origin: top left;
 }
-/* Исправление обработки нажатий на карты во время атаки */
-.battle-played-lane > .battle-table-card {
-  pointer-events: auto !important;
-}
 
+/* Impact flash for the defender when the opponent's attack arrives. */
+.battle-impact-flash { animation: battle-defender-impact .62s ease-out both !important; }
+@keyframes battle-defender-impact { 0% { filter:brightness(1); } 22% { filter:brightness(2.4) drop-shadow(0 0 18px rgba(255,70,50,.95)); transform:translateX(-4px) rotate(-1deg); } 48% { filter:brightness(1.7) drop-shadow(0 0 12px rgba(255,70,50,.8)); transform:translateX(4px) rotate(1deg); } 100% { filter:brightness(1); transform:translateX(0) rotate(0); } }
+
+/* Preserve pointer targeting for attack gestures on the opponent's board. */
+.battle-played-lane > .battle-table-card,
 .battle-opponent-hero {
   pointer-events: auto !important;
 }
