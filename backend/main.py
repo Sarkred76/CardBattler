@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import os
 import hashlib
+import time
 from pathlib import Path
 from typing import Any
 from io import BytesIO
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, HTTPException, Query, status
@@ -303,6 +305,35 @@ def _load_original_card_image(card: dict[str, Any], card_id: int) -> bytes:
         return response.read()
 
 
+def _load_original_card_image_with_retries(
+    card: dict[str, Any], card_id: int, max_attempts: int = 5
+) -> bytes:
+    """Retry temporary source/network failures, but stop after five attempts."""
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return _load_original_card_image(card, card_id)
+        except HTTPError as exc:
+            # Missing/forbidden images will not become available by retrying.
+            retryable = exc.code == 429 or 500 <= exc.code < 600
+            if not retryable or attempt == max_attempts:
+                raise
+            error = exc
+        except (URLError, TimeoutError, ConnectionError, OSError) as exc:
+            if attempt == max_attempts:
+                raise
+            error = exc
+
+        delay = min(0.3 * (2 ** (attempt - 1)), 2.4)
+        print(
+            f"Image download retry {attempt}/{max_attempts - 1} for card {card_id} "
+            f"after {type(error).__name__}: {error}; next attempt in {delay:.1f}s",
+            flush=True,
+        )
+        time.sleep(delay)
+
+    raise RuntimeError(f"Не удалось загрузить изображение карточки {card_id} после {max_attempts} попыток")
+
+
 def _thumbnail_cache_path(card_id: int, card: dict[str, Any]) -> Path:
     source_key = str(card.get("file_id") or card.get("image_url") or card_id)
     digest = hashlib.sha256(f"{card_id}:{source_key}".encode("utf-8")).hexdigest()
@@ -332,7 +363,7 @@ def get_card_thumbnail(
         if cache_path.is_file():
             image_bytes = cache_path.read_bytes()
         else:
-            original = _load_original_card_image(card, card_id)
+            original = _load_original_card_image_with_retries(card, card_id, max_attempts=5)
             with Image.open(BytesIO(original)) as image:
                 image.thumbnail((320, 448), Image.Resampling.LANCZOS)
                 if image.mode not in ("RGB", "RGBA"):
