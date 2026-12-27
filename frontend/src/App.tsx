@@ -30,6 +30,11 @@ type BattleInfo = {
   hand: BattleCard[];
   deck_remaining: number;
   charges: number;
+  max_charges: number;
+  is_my_turn: boolean;
+  turn_player_name: string;
+  first_player_name: string;
+  is_first_player: boolean;
 };
 type AuthResponse = { ok: boolean; player: Player };
 type ScreenState =
@@ -94,6 +99,8 @@ export default function App() {
   const [battleInfo, setBattleInfo] = useState<BattleInfo | null>(null);
   const [previewCard, setPreviewCard] = useState<BattleCard | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [firstTurnNotice, setFirstTurnNotice] = useState('');
+  const [turnSubmitting, setTurnSubmitting] = useState(false);
   const battleScreenRef = useRef<HTMLElement | null>(null);
   const preloadedBattleImagesRef = useRef('');
   const searchStartedAt = useRef<number | null>(null);
@@ -243,6 +250,17 @@ export default function App() {
     setSearchOpen(false); setMatchStatus('idle'); setMatchError('');
   };
 
+  const endBattleTurn = async () => {
+    if (!battleInfo?.is_my_turn || turnSubmitting) return;
+    setTurnSubmitting(true);
+    try {
+      const body = await postMatchmaking('/api/matchmaking/end-turn');
+      if (body.battle) setBattleInfo(body.battle);
+    } catch (error) {
+      setMatchError(error instanceof Error ? error.message : 'Не удалось передать ход.');
+    } finally { setTurnSubmitting(false); }
+  };
+
   const finishMatchTest = async () => {
     try { await postMatchmaking('/api/matchmaking/finish'); }
     catch (error) { setMatchError(error instanceof Error ? error.message : 'Не удалось завершить тест.'); return; }
@@ -320,6 +338,13 @@ export default function App() {
     preloadedBattleImagesRef.current = preloadKey;
     preloadBattleImages(urls);
   }, [battleInfo]);
+
+  useEffect(() => {
+    if (!battleInfo?.lobby_id) return;
+    setFirstTurnNotice(`${battleInfo.first_player_name} ходит первым!`);
+    const timer = window.setTimeout(() => setFirstTurnNotice(''), 2800);
+    return () => window.clearTimeout(timer);
+  }, [battleInfo?.lobby_id]);
 
   useEffect(() => {
     if (!searchOpen || matchStatus !== 'matched' || !battleInfo) return;
@@ -421,7 +446,7 @@ export default function App() {
       )}
 
       {screen.status === 'ready' && view === 'battle' && battleInfo && (
-        <section ref={battleScreenRef} className="battle-screen" aria-label="Поле боя" onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
+        <section ref={battleScreenRef} className="battle-screen" style={{ position: 'relative' }} aria-label="Поле боя" onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
           <div className="battle-board">
             <div className="battle-half opponent-half">
               <div className="battle-opponent-hero">
@@ -429,7 +454,7 @@ export default function App() {
                 <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(3, Math.min(12, 90 / Math.max(1, battleInfo.opponent.name.length)))}px` }}>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
               </div>
               <div className="opponent-hand-back" aria-label={`Карт в руке противника: ${battleInfo.opponent.hand_count}`}>
-                {Array.from({ length: 5 }, (_, index) => <div className="battle-card-back" key={index}><span>✦</span></div>)}
+                {Array.from({ length: Math.min(5, battleInfo.opponent.hand_count) }, (_, index) => <div className="battle-card-back" key={index}><span>✦</span></div>)}
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
             </div>
@@ -470,12 +495,17 @@ export default function App() {
                   </article>)}
                 </div>
               </div>
-              <div className="battle-resources"><div className="battle-charges"><span>⚡</span><b>{battleInfo.charges}</b><small>ЗАРЯДЫ</small></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b><small>КОЛОДА</small></div></div>
+              <div className="battle-resources"><div className="battle-charges"><span>⚡</span><b>{battleInfo.charges}/{battleInfo.max_charges}</b><small>ЗАРЯДЫ</small></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b><small>КОЛОДА</small></div></div>
             </div>
           </div>
+          {firstTurnNotice && <div role="status" style={{ position: 'absolute', top: '12%', left: '50%', transform: 'translateX(-50%)', zIndex: 30, padding: '10px 18px', borderRadius: 12, background: 'rgba(20, 24, 36, .94)', color: '#fff', fontWeight: 700, boxShadow: '0 6px 24px rgba(0,0,0,.35)', whiteSpace: 'nowrap' }}>{firstTurnNotice}</div>}
           <div className="battle-controls">
             <button type="button" className="battle-fullscreen-button" onClick={toggleBattleFullscreen}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>
             <button type="button" className="match-primary-button" onClick={finishMatchTest}>Завершить тест</button>
+          </div>
+          <div style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', zIndex: 25, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+            <span style={{ color: '#fff', fontSize: 11, fontWeight: 700, textShadow: '0 1px 5px #000', writingMode: 'vertical-rl' }}>{battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</span>
+            <button type="button" className="match-primary-button" onClick={endBattleTurn} disabled={!battleInfo.is_my_turn || turnSubmitting} style={{ writingMode: 'vertical-rl', minHeight: 116, padding: '14px 10px', opacity: battleInfo.is_my_turn ? 1 : .45, cursor: battleInfo.is_my_turn ? 'pointer' : 'not-allowed' }}>{turnSubmitting ? 'ПЕРЕДАЧА…' : 'ЗАКОНЧИТЬ ХОД'}</button>
           </div>
           {previewCard && <div className="battle-card-preview" role="dialog" aria-label={`Карта ${previewCard.title}`}>
             <div className="battle-preview-art">
