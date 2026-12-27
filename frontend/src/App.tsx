@@ -388,12 +388,17 @@ export default function App() {
                 <div className="battle-hand-label">ВАША РУКА <span>{battleInfo.hand.length} КАРТ</span></div>
                 <div className="battle-hand-cards">
                   {battleInfo.hand.map((card) => <article className="battle-hand-card" key={card.id}>
-                    {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" /> : <div className="battle-card-placeholder">✦</div>}
-                    <b title={card.title}>{card.title}</b><div className="battle-card-stats"><span>⚡{card.value}</span><span>⚔{card.attack}</span><span>♥{card.hp}</span></div>
+                    <div className="battle-card-art">
+                      {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" /> : <div className="battle-card-placeholder">✦</div>}
+                      <span className="battle-card-badge battle-card-cost">⚡{card.value}</span>
+                      <span className="battle-card-badge battle-card-attack">⚔{card.attack}</span>
+                      <span className="battle-card-badge battle-card-hp">♥{card.hp}</span>
+                    </div>
+                    <b title={card.title}>{card.title}</b>
                   </article>)}
                 </div>
               </div>
-              <div className="battle-resources"><div className="battle-charges"><span>✧</span><b>{battleInfo.charges}</b><small>ЗАРЯДЫ</small></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b><small>КОЛОДА</small></div></div>
+              <div className="battle-resources"><div className="battle-charges"><span>⚡</span><b>{battleInfo.charges}</b><small>ЗАРЯДЫ</small></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b><small>КОЛОДА</small></div></div>
             </div>
           </div>
           <div className="battle-footer"><span>ТЕСТОВОЕ ПОЛЕ · МЕХАНИКА БОЯ ЕЩЁ НЕ АКТИВНА</span><button type="button" className="match-primary-button" onClick={finishMatchTest}>Завершить тест</button></div>
