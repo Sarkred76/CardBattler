@@ -22,7 +22,7 @@ type Card = {
   unavailable?: boolean;
 };
 
-type BattleCard = { id: number; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean };
+type BattleCard = { id: number; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; effects?: Array<{ type?: string; [key: string]: unknown }>; has_defender?: boolean };
 type BattleInfo = {
   lobby_id: string;
   player: { name: string; photo_url: string; health: number };
@@ -382,9 +382,15 @@ export default function App() {
     if (attackingCardId === null) return;
     const findTarget = (x: number, y: number) => {
       const element = document.elementFromPoint(x, y) as HTMLElement | null;
+      const hasDefender = Boolean(battleInfo?.opponent_played_cards.some((item) => item.has_defender));
       const card = element?.closest('[data-opponent-card]') as HTMLElement | null;
-      if (card) return { type: 'card' as const, id: Number(card.dataset.opponentCard) };
-      if (element?.closest('[data-opponent-hero]')) return { type: 'hero' as const };
+      if (card) {
+        const targetId = Number(card.dataset.opponentCard);
+        const targetCard = battleInfo?.opponent_played_cards.find((item) => item.id === targetId);
+        if (hasDefender && !targetCard?.has_defender) return null;
+        return { type: 'card' as const, id: targetId };
+      }
+      if (!hasDefender && element?.closest('[data-opponent-hero]')) return { type: 'hero' as const };
       return null;
     };
     const move = (event: PointerEvent) => {
@@ -744,35 +750,26 @@ export default function App() {
             <button className="back-button" onClick={() => setView('home')} type="button">← В меню</button>
             <p className="eyebrow">АРХИВ ГЕРОЕВ</p>
             <h1>Мой герой</h1>
-            <p className="collection-subtitle">Выберите базового героя или одну из своих карт с тегом <b>hero</b> — выбранный герой появится в бою.</p>
+            <p className="collection-subtitle">Выберите одну карту <b>Limited</b> — она станет вашей аватаркой в бою.</p>
           </div>
           {heroLoading && <div className="collection-message">Загружаем доступных героев…</div>}
           {heroError && <div className="collection-message collection-error">{heroError}<button type="button" onClick={() => void openHero()}>Повторить</button></div>}
           {!heroLoading && !heroError && <>
             <div className="hero-current-panel">
-              <div className="hero-current-avatar"><img src={selectedHeroId === null ? '/heroes/dc-pd-officer.png' : heroCards.find((card) => card.id === selectedHeroId)?.image_url || '/heroes/dc-pd-officer.png'} alt="Текущий герой" /></div>
-              <div className="hero-current-copy"><span>ТЕКУЩИЙ ГЕРОЙ</span><b>{selectedHeroId === null ? 'DC PD Officer' : heroCards.find((card) => card.id === selectedHeroId)?.title || 'Выбранный герой'}</b><small>{selectedHeroId === null ? 'Бесплатный базовый герой, доступен каждому игроку' : 'Эта карта отображается вместо базового героя в бою'}</small></div>
+              <div className="hero-current-avatar"><img src={selectedHeroId === null ? '/api/hero/default-avatar' : heroCards.find((card) => card.id === selectedHeroId)?.image_url || '/api/hero/default-avatar'} alt="Текущий герой" /></div>
+              <div className="hero-current-copy"><span>ТЕКУЩИЙ ГЕРОЙ</span><b>{selectedHeroId === null ? 'Базовый герой' : heroCards.find((card) => card.id === selectedHeroId)?.title || 'Выбранный герой'}</b><small>{selectedHeroId === null ? 'Системная аватарка доступна всем игрокам' : 'Эта карта отображается вместо аватарки в бою'}</small></div>
+              {selectedHeroId !== null && <button className="hero-reset-button" type="button" disabled={heroSaving} onClick={() => void chooseHero(null)}>Сбросить</button>}
             </div>
             {heroNotice && <p className="hero-notice">{heroNotice}</p>}
-            <div className="cards-grid hero-cards-grid">
-              <article className={`collection-card-item owned hero-card-item hero-base-card${selectedHeroId === null ? ' hero-card-selected' : ''}`}>
-                <button className="card-artwork card-artwork-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)} aria-label="Выбрать DC PD Officer">
-                  <img src="/heroes/dc-pd-officer.png" alt="DC PD Officer" loading="lazy" decoding="async" />
-                </button>
-                <div className="card-title" title="DC PD Officer">DC PD Officer</div>
-                <div className="card-rarity">БАЗОВЫЙ ГЕРОЙ</div>
-                <div className="card-quantity">Доступен каждому игроку</div>
-                <button className="hero-choose-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)}>{selectedHeroId === null ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героем'}</button>
-              </article>
-            </div>
-            {heroCards.length === 0 ? <div className="empty-collection">У вас пока нет карт с тегом hero. Отметьте карточку этим тегом через /edit_card в боте, чтобы она появилась здесь.</div> : <div className="cards-grid hero-cards-grid">
+            {heroCards.length === 0 ? <div className="empty-collection">У вас пока нет карт Limited. Полученные карты этой редкости появятся здесь.</div> : <div className="cards-grid hero-cards-grid">
               {heroPageCards.map((card) => <article className={`collection-card-item owned hero-card-item${selectedHeroId === card.id ? ' hero-card-selected' : ''}`} key={card.id}>
                 <button className="card-artwork card-artwork-button" type="button" disabled={!card.image_url} onClick={() => void chooseHero(card.id)} aria-label={`Выбрать ${card.title} героем`}>
                   {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" decoding="async" /> : <span className="card-unavailable">Недоступно</span>}
                   <span className="card-id">#{card.id}</span>
+                  {selectedHeroId === card.id && <span className="hero-selected-mark">✓ ВЫБРАН</span>}
                 </button>
                 <div className="card-title" title={card.title}>{card.title}</div>
-                <div className="card-rarity">HERO</div>
+                <div className="card-rarity">LIMITED</div>
                 <div className="card-quantity">У вас: <b>{card.count} шт.</b></div>
                 <button className="hero-choose-button" type="button" disabled={heroSaving || !card.image_url || selectedHeroId === card.id} onClick={() => void chooseHero(card.id)}>{selectedHeroId === card.id ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героем'}</button>
               </article>)}
@@ -800,7 +797,7 @@ export default function App() {
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
                 {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${attackTarget?.type === 'card' && attackTarget.id === card.id ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.id} key={card.id}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} />{card.has_defender && <span className="battle-card-effect-badge">🛡 ЗАЩИТНИК</span>}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
               </div>
             </div>
@@ -812,7 +809,7 @@ export default function App() {
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
                 {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingCardId === card.id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} key={card.id} onPointerDown={(event) => { if (battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingCardId === null && !attackAnimating) { event.preventDefault(); setPreviewCard(null); setAttackingCardId(card.id); setDragPosition({ x: event.clientX, y: event.clientY }); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы атаковать картой ${card.title}`}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} />{card.has_defender && <span className="battle-card-effect-badge">🛡 ЗАЩИТНИК</span>}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}
               </div>

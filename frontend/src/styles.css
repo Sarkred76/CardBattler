@@ -974,11 +974,12 @@ h1, h2, p { margin-top: 0; }
 .hero-current-copy span { color: var(--gold); font-size: 8px; font-weight: 700; letter-spacing: .14em; }
 .hero-current-copy b { overflow: hidden; color: #f0e7d6; font-family: 'Marcellus', Georgia, serif; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
 .hero-current-copy small { color: #9298a5; font-size: 9px; line-height: 1.4; }
-.hero-choose-button { padding: 8px 10px; border: 1px solid rgba(215,184,117,.38); border-radius: 4px; color: var(--gold-bright); background: rgba(215,184,117,.08); font-size: 9px; font-weight: 700; cursor: pointer; }
-.hero-choose-button:disabled { opacity: .55; cursor: default; }
+.hero-reset-button, .hero-choose-button { padding: 8px 10px; border: 1px solid rgba(215,184,117,.38); border-radius: 4px; color: var(--gold-bright); background: rgba(215,184,117,.08); font-size: 9px; font-weight: 700; cursor: pointer; }
+.hero-reset-button:disabled, .hero-choose-button:disabled { opacity: .55; cursor: default; }
 .hero-notice { margin: -8px 0 15px; color: #b8d7b3; font-size: 10px; text-align: center; }
 .hero-card-item { position: relative; }
 .hero-card-selected { border-color: rgba(241,216,156,.9); box-shadow: 0 0 0 1px rgba(241,216,156,.22), 0 0 18px rgba(215,184,117,.12); }
+.hero-selected-mark { position: absolute; right: 4px; bottom: 4px; left: 4px; padding: 5px 2px; color: #171a20; background: linear-gradient(90deg, #c49a54, #f1d89c); font-size: 8px; font-weight: 800; letter-spacing: .08em; }
 .hero-choose-button { width: 100%; margin-top: 8px; padding: 8px 4px; }
 .hero-choose-button:disabled { color: #a9c5a1; border-color: rgba(132,177,122,.35); background: rgba(132,177,122,.08); }
 @media (max-width: 560px) {
@@ -986,12 +987,9 @@ h1, h2, p { margin-top: 0; }
   .hero-current-avatar { flex-basis: 52px; width: 52px; height: 52px; }
   .hero-current-copy b { font-size: 11px; }
   .hero-current-copy small { font-size: 8px; }
+  .hero-reset-button { padding: 7px; font-size: 8px; }
 }
-.hero-base-card .card-artwork { position: relative; }
-.hero-base-card .card-artwork img { width: 100%; height: 100%; object-fit: cover; object-position: center 28%; }
 
-/* Enlarge only the hero portrait inside the existing battle avatar frame. */
-.battle-avatar-wrap img {
-  transform: scale(1.3);
-  transform-origin: center center;
-}
+
+/* Persistent battlefield effect marker: Defender */
+.battle-card-effect-badge { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); z-index: 3; padding: 2px 5px; border-radius: 4px; background: rgba(26, 83, 75, .94); color: #e8fff7; border: 1px solid rgba(164, 232, 210, .8); font-size: 7px; line-height: 1.2; font-weight: 900; white-space: nowrap; letter-spacing: .2px; pointer-events: none; }
