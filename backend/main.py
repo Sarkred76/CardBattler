@@ -408,6 +408,7 @@ def _ensure_matchmaking_schema(conn) -> None:
             CREATE TABLE IF NOT EXISTS miniapp_match_queue (
                 user_id TEXT PRIMARY KEY,
                 display_name TEXT NOT NULL,
+                photo_url TEXT NOT NULL DEFAULT '',
                 queued_at DOUBLE PRECISION NOT NULL
             )
         """)
@@ -425,12 +426,70 @@ def _ensure_matchmaking_schema(conn) -> None:
                 player1_name TEXT NOT NULL,
                 player2_id TEXT NOT NULL,
                 player2_name TEXT NOT NULL,
+                player1_photo_url TEXT NOT NULL DEFAULT '',
+                player2_photo_url TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'active',
                 created_at DOUBLE PRECISION NOT NULL,
                 finished_at DOUBLE PRECISION
             )
         """)
+        # Safe migrations for installations created by the earlier matchmaking test.
+        conn.execute("ALTER TABLE miniapp_match_queue ADD COLUMN IF NOT EXISTS photo_url TEXT NOT NULL DEFAULT ''")
+        conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS player1_photo_url TEXT NOT NULL DEFAULT ''")
+        conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS player2_photo_url TEXT NOT NULL DEFAULT ''")
         _MATCH_SCHEMA_READY = True
+
+
+def _telegram_photo_url(init_data: str, profile: dict[str, Any]) -> str:
+    """Return the signed Telegram profile photo URL when available."""
+    try:
+        verified = verify_init_data(init_data, get_bot_token(), max_age_seconds=int(os.getenv("MAX_INIT_DATA_AGE_SECONDS", "86400")))
+        photo = str(verified.get("user", {}).get("photo_url") or profile.get("photo_url") or "").strip()
+        return photo if photo.startswith("https://") else ""
+    except Exception:
+        return ""
+
+
+def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any]) -> dict[str, Any]:
+    """Build a lightweight test battlefield snapshot for both matched clients."""
+    lobby = conn.execute(
+        "SELECT lobby_id, player1_id, player1_name, player2_id, player2_name, player1_photo_url, player2_photo_url "
+        "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
+        "ORDER BY created_at DESC LIMIT 1", (user_id, user_id)
+    ).fetchone()
+    if not lobby:
+        return {}
+    lobby_id, p1_id, p1_name, p2_id, p2_name, p1_photo, p2_photo = lobby
+    is_first = user_id == p1_id
+    opponent_name = p2_name if is_first else p1_name
+    opponent_photo = p2_photo if is_first else p1_photo
+    own_deck = _saved_deck_ids(user_id)
+    catalogue = {item["id"]: item for item in read_card_catalogue()}
+    auth_query = quote(init_data, safe="")
+    hand = []
+    for card_id in own_deck[:5]:
+        card = catalogue.get(card_id)
+        if not card:
+            continue
+        media_type = str(card.get("media_type") or "photo").lower()
+        endpoint = "media" if media_type in {"animation", "video"} else "thumbnail"
+        hand.append({
+            "id": card_id,
+            "title": card["title"],
+            "rarity": card["rarity"],
+            "image_url": f"/api/cards/{card_id}/{endpoint}?init_data={auth_query}",
+            "value": card.get("value", 0),
+            "attack": card.get("attack", 0),
+            "hp": card.get("hp", 0),
+        })
+    return {
+        "lobby_id": lobby_id,
+        "player": {"name": _display_player_name(profile), "photo_url": _telegram_photo_url(init_data, profile), "health": 30},
+        "opponent": {"name": opponent_name, "photo_url": opponent_photo or "", "health": 30, "hand_count": 5},
+        "hand": hand,
+        "deck_remaining": max(0, len(own_deck) - len(hand)),
+        "charges": 0,
+    }
 
 
 def _display_player_name(profile: dict[str, Any]) -> str:
@@ -465,26 +524,27 @@ def _try_match_player(conn, user_id: str) -> None:
     # A transaction-scoped advisory lock serializes pair creation across workers.
     conn.execute("SELECT pg_advisory_xact_lock(72419031)")
     current = conn.execute(
-        "SELECT display_name FROM miniapp_match_queue WHERE user_id = %s FOR UPDATE",
+        "SELECT display_name, photo_url FROM miniapp_match_queue WHERE user_id = %s FOR UPDATE",
         (user_id,),
     ).fetchone()
     if not current:
         return
     candidate = conn.execute(
-        "SELECT user_id, display_name FROM miniapp_match_queue "
+        "SELECT user_id, display_name, photo_url FROM miniapp_match_queue "
         "WHERE user_id <> %s ORDER BY queued_at, user_id FOR UPDATE SKIP LOCKED LIMIT 1",
         (user_id,),
     ).fetchone()
     if not candidate:
         return
-    opponent_id, opponent_name = candidate
+    opponent_id, opponent_name, opponent_photo = candidate
+    current_name, current_photo = current
     lobby_id = str(uuid.uuid4())
     now = time.time()
     conn.execute(
         "INSERT INTO miniapp_match_lobbies "
-        "(lobby_id, player1_id, player1_name, player2_id, player2_name, status, created_at) "
-        "VALUES (%s, %s, %s, %s, %s, 'active', %s)",
-        (lobby_id, user_id, current[0], opponent_id, opponent_name, now),
+        "(lobby_id, player1_id, player1_name, player2_id, player2_name, player1_photo_url, player2_photo_url, status, created_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, 'active', %s)",
+        (lobby_id, user_id, current_name, opponent_id, opponent_name, current_photo, opponent_photo, now),
     )
     conn.execute(
         "DELETE FROM miniapp_match_queue WHERE user_id IN (%s, %s)",
@@ -494,19 +554,27 @@ def _try_match_player(conn, user_id: str) -> None:
 
 def _match_status(conn, user_id: str) -> dict[str, Any]:
     lobby = conn.execute(
-        "SELECT lobby_id, player1_id, player1_name, player2_id, player2_name "
+        "SELECT lobby_id, player1_id, player1_name, player2_id, player2_name, player1_photo_url, player2_photo_url "
         "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
         "ORDER BY created_at DESC LIMIT 1",
         (user_id, user_id),
     ).fetchone()
     if lobby:
-        lobby_id, p1_id, p1_name, p2_id, p2_name = lobby
+        lobby_id, p1_id, p1_name, p2_id, p2_name, p1_photo, p2_photo = lobby
         opponent_name = p2_name if user_id == p1_id else p1_name
-        return {"status": "matched", "lobby_id": lobby_id, "opponent_name": opponent_name}
+        opponent_photo = p2_photo if user_id == p1_id else p1_photo
+        return {"status": "matched", "lobby_id": lobby_id, "opponent_name": opponent_name, "opponent_photo_url": opponent_photo or ""}
     queued = conn.execute(
         "SELECT 1 FROM miniapp_match_queue WHERE user_id=%s", (user_id,)
     ).fetchone()
-    return {"status": "searching" if queued else "idle"}
+    if queued:
+        return {"status": "searching"}
+    finished = conn.execute(
+        "SELECT 1 FROM miniapp_match_lobbies WHERE status='finished' AND finished_at >= %s "
+        "AND (player1_id=%s OR player2_id=%s) ORDER BY finished_at DESC LIMIT 1",
+        (time.time() - 300, user_id, user_id),
+    ).fetchone()
+    return {"status": "finished" if finished else "idle"}
 
 
 class MatchmakingRequest(BaseModel):
@@ -649,14 +717,18 @@ def start_matchmaking(payload: MatchmakingRequest) -> dict[str, Any]:
             # A user already in an active lobby cannot create a second search.
             existing = _match_status(conn, user_id)
             if existing["status"] == "matched":
+                existing["battle"] = _battle_payload(conn, user_id, payload.init_data, profile)
                 return existing
             conn.execute(
-                "INSERT INTO miniapp_match_queue(user_id, display_name, queued_at) VALUES (%s, %s, %s) "
-                "ON CONFLICT(user_id) DO NOTHING",
-                (user_id, name, time.time()),
+                "INSERT INTO miniapp_match_queue(user_id, display_name, photo_url, queued_at) VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT(user_id) DO UPDATE SET display_name=EXCLUDED.display_name, photo_url=EXCLUDED.photo_url",
+                (user_id, name, _telegram_photo_url(payload.init_data, profile), time.time()),
             )
             _try_match_player(conn, user_id)
-            return _match_status(conn, user_id)
+            result = _match_status(conn, user_id)
+            if result.get("status") == "matched":
+                result["battle"] = _battle_payload(conn, user_id, payload.init_data, profile)
+            return result
     except HTTPException:
         raise
     except Exception as exc:
@@ -673,7 +745,10 @@ def matchmaking_status(payload: MatchmakingRequest) -> dict[str, Any]:
             _ensure_matchmaking_schema(conn)
             _touch_presence(conn, user_id, _display_player_name(profile))
             _try_match_player(conn, user_id)
-            return _match_status(conn, user_id)
+            result = _match_status(conn, user_id)
+            if result.get("status") == "matched":
+                result["battle"] = _battle_payload(conn, user_id, payload.init_data, profile)
+            return result
     except HTTPException:
         raise
     except Exception as exc:
