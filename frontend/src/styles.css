@@ -259,3 +259,37 @@ h1, h2, p { margin-top: 0; }
 .match-test-note { margin: 14px 0 0; color: #9298a4; font-size: 10px; line-height: 1.6; }
 .match-error { margin: 10px 0; color: #e69b91; font-size: 11px; line-height: 1.5; }
 @media (max-width: 480px) { .match-modal { padding: 28px 18px 20px; } .match-timer { font-size: 38px; } }
+
+/* Deck construction panel */
+.collection-layout { grid-template-columns: 226px minmax(0, 1fr); }
+.deck-builder { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(215,184,117,.2); }
+.deck-builder-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #d7c49b; font-size: 9px; letter-spacing: .08em; }
+.deck-builder-heading b { color: var(--gold-bright); font-size: 12px; font-variant-numeric: tabular-nums; }
+.deck-progress { height: 4px; margin: 8px 0 11px; overflow: hidden; border-radius: 5px; background: rgba(255,255,255,.09); }
+.deck-progress span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #9b7741, #e6ca8d); transition: width .2s ease; }
+.deck-slots { display: flex; flex-direction: column; gap: 3px; max-height: 330px; overflow-y: auto; padding-right: 2px; }
+.deck-slot { display: flex; align-items: center; min-height: 24px; gap: 4px; padding: 3px 4px; border: 1px solid rgba(255,255,255,.055); border-radius: 3px; color: #727987; background: rgba(255,255,255,.018); font-size: 8px; }
+.deck-slot.filled { border-color: rgba(215,184,117,.15); color: #d7d1c5; background: rgba(215,184,117,.045); }
+.deck-slot-number { flex: 0 0 16px; color: #9c8b68; font-variant-numeric: tabular-nums; }
+.deck-slot-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-slot button { flex: 0 0 18px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 3px; color: #d99a8f; background: rgba(217,154,143,.1); font-size: 15px; line-height: 1; cursor: pointer; }
+.deck-save-button { width: 100%; min-height: 34px; margin-top: 11px; border: 1px solid rgba(215,184,117,.58); border-radius: 3px; color: #1c1b1b; background: linear-gradient(135deg, #e6ca8d, #b99352); font-size: 9px; font-weight: 800; cursor: pointer; }
+.deck-save-button:disabled { border-color: rgba(255,255,255,.1); color: #727987; background: rgba(255,255,255,.055); cursor: default; }
+.deck-notice { margin: 8px 0 0; color: #b7cba9; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
+.card-deck-controls { display: flex; align-items: center; justify-content: space-between; gap: 3px; margin-top: 5px; color: #9e9a8f; font-size: 7px; }
+.card-deck-controls button { width: 21px; height: 20px; padding: 0; border: 1px solid rgba(215,184,117,.4); border-radius: 3px; color: var(--gold-bright); background: rgba(215,184,117,.09); font-size: 15px; line-height: 1; cursor: pointer; }
+.card-deck-controls button:disabled { opacity: .3; cursor: default; }
+.deck-alert-backdrop { z-index: 1400; }
+.deck-alert-modal { position: relative; width: min(100%, 380px); max-height: 82dvh; overflow-y: auto; padding: 28px 23px 22px; border: 1px solid rgba(215,184,117,.5); border-radius: 8px; color: #f2eee5; background: linear-gradient(155deg, #292c38, #11151f 78%); box-shadow: 0 24px 80px rgba(0,0,0,.68); text-align: center; }
+.deck-alert-icon { display: grid; place-items: center; width: 48px; height: 48px; margin: 4px auto 13px; border: 1px solid rgba(218,151,126,.6); border-radius: 50%; color: #e5a18e; font-size: 27px; }
+.deck-alert-modal h2 { margin: 0 0 10px; color: #f0e7d6; font-family: 'Marcellus', Georgia, serif; font-size: 19px; }
+.deck-alert-modal p { margin: 0 0 10px; color: #c5c0b7; font-size: 11px; line-height: 1.5; }
+.deck-alert-modal ul { max-height: 210px; overflow-y: auto; margin: 0; padding: 10px 12px 10px 28px; border: 1px solid rgba(218,151,126,.2); border-radius: 4px; color: #e4a998; background: rgba(218,151,126,.055); text-align: left; font-size: 11px; line-height: 1.7; }
+@media (max-width: 560px) {
+  .collection-layout { grid-template-columns: 1fr; }
+  .collection-sidebar { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 9px; align-items: end; }
+  .deck-builder { grid-column: 1 / -1; margin-top: 8px; }
+  .deck-slots { display: grid; grid-template-columns: 1fr 1fr; max-height: 260px; gap: 3px 5px; }
+  .deck-slot { min-width: 0; }
+  .deck-alert-modal { padding: 26px 18px 18px; }
+}

@@ -45,6 +45,12 @@ export default function App() {
   const [sortMode, setSortMode] = useState<'id' | 'rarity-asc' | 'rarity-desc'>('id');
   const [rarityFilter, setRarityFilter] = useState('Все редкости');
   const [selectedCard, setSelectedCard] = useState<Card | null>(null);
+  const [deckIds, setDeckIds] = useState<number[]>([]);
+  const [savedDeckIds, setSavedDeckIds] = useState<number[] | null>(null);
+  const [deckSaving, setDeckSaving] = useState(false);
+  const [deckNotice, setDeckNotice] = useState('');
+  const [deckAlert, setDeckAlert] = useState<string[]>([]);
+  const [deckMessage, setDeckMessage] = useState('');
   const [onlineCount, setOnlineCount] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [matchStatus, setMatchStatus] = useState<'idle' | 'searching' | 'matched'>('idle');
@@ -93,14 +99,20 @@ export default function App() {
         body: JSON.stringify({ init_data: initData }),
       });
       const responseText = await response.text();
-      let body: { detail?: string; cards?: Card[] };
+      let body: { detail?: string; cards?: Card[]; deck_ids?: number[] };
       try {
-        body = JSON.parse(responseText) as { detail?: string; cards?: Card[] };
+        body = JSON.parse(responseText) as { detail?: string; cards?: Card[]; deck_ids?: number[] };
       } catch {
         throw new Error(`Сервер вернул не JSON (HTTP ${response.status}). Проверьте логи backend.`);
       }
       if (!response.ok) throw new Error(body.detail || `Не удалось загрузить коллекцию (HTTP ${response.status}).`);
       setCards(Array.isArray(body.cards) ? body.cards : []);
+      const loadedDeck = Array.isArray(body.deck_ids) ? body.deck_ids : [];
+      setDeckIds(loadedDeck);
+      setSavedDeckIds(loadedDeck);
+      setDeckNotice('');
+      setDeckAlert([]);
+      setDeckMessage('');
       setPage(0);
     } catch (error) {
       setCollectionError(error instanceof Error ? error.message : 'Ошибка загрузки коллекции.');
@@ -114,21 +126,71 @@ export default function App() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ init_data: initData }),
     });
-    const body = await response.json() as { detail?: string; status?: string; opponent_name?: string; online_count?: number };
-    if (!response.ok) throw new Error(body.detail || 'Ошибка запроса к серверу.');
+    const body = await response.json() as { detail?: string | { message?: string; missing_cards?: string[] }; status?: string; opponent_name?: string; online_count?: number };
+    if (!response.ok) {
+      const detail = body.detail;
+      const error = new Error(typeof detail === 'string' ? detail : detail?.message || 'Ошибка запроса к серверу.') as Error & { missingCards?: string[] };
+      if (detail && typeof detail === 'object' && Array.isArray(detail.missing_cards)) error.missingCards = detail.missing_cards;
+      throw error;
+    }
     return body;
+  };
+
+  const deckCountFor = (cardId: number) => deckIds.filter((id) => id === cardId).length;
+
+  const addCardToDeck = (card: Card) => {
+    const currentCount = deckCountFor(card.id);
+    if (deckIds.length >= 15 || currentCount >= 1 || !card.stats_available || card.unavailable || card.rarity.toLowerCase() === 'highlight') return;
+    setDeckIds((current) => [...current, card.id]);
+    setDeckNotice('');
+    setDeckAlert([]);
+    setDeckMessage('');
+  };
+
+  const removeDeckCard = (index: number) => {
+    setDeckIds((current) => current.filter((_, itemIndex) => itemIndex !== index));
+    setDeckNotice('');
+  };
+
+  const saveDeck = async () => {
+    if (deckIds.length !== 15 || deckSaving) return;
+    setDeckSaving(true); setDeckNotice(''); setDeckAlert([]); setDeckMessage('');
+    try {
+      const response = await fetch('/api/deck/save', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ init_data: initData, card_ids: deckIds }),
+      });
+      const body = await response.json() as { detail?: string | { message?: string; missing_cards?: string[] }; message?: string };
+      if (!response.ok) {
+        const detail = body.detail;
+        if (detail && typeof detail === 'object' && Array.isArray(detail.missing_cards)) {
+          setDeckAlert(detail.missing_cards);
+          return;
+        }
+        throw new Error(typeof detail === 'string' ? detail : detail?.message || 'Не удалось сохранить колоду.');
+      }
+      setSavedDeckIds([...deckIds]);
+      setDeckNotice(body.message || 'Колода сохранена.');
+    } catch (error) {
+      setDeckNotice(error instanceof Error ? error.message : 'Ошибка сохранения колоды.');
+    } finally { setDeckSaving(false); }
   };
 
   const startGameSearch = async () => {
     setMatchError(''); setOpponentName(''); setSearchSeconds(0);
-    searchStartedAt.current = Date.now();
-    setSearchOpen(true); setMatchStatus('searching');
+    if (savedDeckIds !== null && (savedDeckIds.length !== deckIds.length || savedDeckIds.some((id, index) => id !== deckIds[index]))) {
+      setDeckMessage('В колоде есть несохранённые изменения. Вернитесь в раздел «Коллекция» и сохраните колоду перед поиском матча.');
+      return;
+    }
     try {
       const body = await postMatchmaking('/api/matchmaking/search');
-      if (body.status === 'matched') { setMatchStatus('matched'); setOpponentName(body.opponent_name || 'Игрок'); }
+      searchStartedAt.current = Date.now();
+      setSearchOpen(true); setMatchStatus(body.status === 'matched' ? 'matched' : 'searching');
+      if (body.status === 'matched') setOpponentName(body.opponent_name || 'Игрок');
     } catch (error) {
-      setMatchError(error instanceof Error ? error.message : 'Не удалось начать поиск.');
-      setMatchStatus('idle');
+      const typed = error as Error & { missingCards?: string[] };
+      if (typed.missingCards?.length) setDeckAlert(typed.missingCards);
+      else setDeckMessage(typed.message || 'Не удалось начать поиск.');
     }
   };
 
@@ -280,6 +342,23 @@ export default function App() {
                   <option>Все редкости</option>{rarities.map((rarity) => <option key={rarity}>{rarity}</option>)}
                 </select>
                 <div className="collection-total"><span>В каталоге</span><b>{visibleCards.length}</b><span>карточек</span></div>
+                <div className="deck-builder">
+                  <div className="deck-builder-heading"><span>МОЯ КОЛОДА</span><b>{deckIds.length}/15</b></div>
+                  <div className="deck-progress"><span style={{ width: `${Math.min(100, deckIds.length / 15 * 100)}%` }} /></div>
+                  <div className="deck-slots">
+                    {Array.from({ length: 15 }, (_, index) => {
+                      const cardId = deckIds[index];
+                      const deckCard = cards.find((item) => item.id === cardId);
+                      return <div className={`deck-slot ${cardId !== undefined ? 'filled' : ''}`} key={index}>
+                        <span className="deck-slot-number">{index + 1}.</span>
+                        <span className="deck-slot-name">{deckCard ? deckCard.title : 'Пустой слот'}</span>
+                        {cardId !== undefined && <button type="button" onClick={() => removeDeckCard(index)} aria-label={`Убрать ${deckCard?.title || 'карту'}`}>×</button>}
+                      </div>;
+                    })}
+                  </div>
+                  <button className="deck-save-button" type="button" disabled={deckIds.length !== 15 || deckSaving} onClick={saveDeck}>{deckSaving ? 'Сохраняем…' : 'Сохранить колоду'}</button>
+                  {deckNotice && <p className="deck-notice">{deckNotice}</p>}
+                </div>
               </aside>
 
               <div className="collection-content">
@@ -304,6 +383,12 @@ export default function App() {
                         <div className="card-title" title={card.title}>{card.title}</div>
                         <div className="card-rarity">{card.rarity}</div>
                         <div className="card-quantity">У вас: <b>{card.count} шт.</b></div>
+                        {card.count > 0 && card.stats_available && !card.unavailable && card.rarity.toLowerCase() !== 'highlight' && (
+                          <div className="card-deck-controls">
+                            <span>В колоде: {deckCountFor(card.id)}/1</span>
+                            <button type="button" disabled={deckIds.length >= 15 || deckCountFor(card.id) >= 1} onClick={() => addCardToDeck(card)} aria-label={`Добавить ${card.title} в колоду`}>+</button>
+                          </div>
+                        )}
                       </article>
                     ))}
                   </div>
@@ -341,6 +426,31 @@ export default function App() {
               {matchError && <p className="match-error">{matchError}</p>}
               <button className="match-primary-button" type="button" onClick={finishMatchTest}>Завершить тест</button>
             </>}
+          </section>
+        </div>
+      )}
+
+      {deckMessage && (
+        <div className="card-modal-backdrop deck-alert-backdrop" role="presentation" onClick={() => setDeckMessage('')}>
+          <section className="deck-alert-modal" role="alertdialog" aria-modal="true" aria-label="Колода не готова" onClick={(event) => event.stopPropagation()}>
+            <button className="card-modal-close" type="button" onClick={() => setDeckMessage('')} aria-label="Закрыть">×</button>
+            <div className="deck-alert-icon">!</div>
+            <h2>Колода не готова</h2>
+            <p>{deckMessage}</p>
+            <button className="match-primary-button" type="button" onClick={() => { setDeckMessage(''); if (view === 'home') void openCollection(); }}>Понятно</button>
+          </section>
+        </div>
+      )}
+
+      {deckAlert.length > 0 && (
+        <div className="card-modal-backdrop deck-alert-backdrop" role="presentation" onClick={() => setDeckAlert([])}>
+          <section className="deck-alert-modal" role="alertdialog" aria-modal="true" aria-label="Проблема с колодой" onClick={(event) => event.stopPropagation()}>
+            <button className="card-modal-close" type="button" onClick={() => setDeckAlert([])} aria-label="Закрыть">×</button>
+            <div className="deck-alert-icon">!</div>
+            <h2>Невозможно собрать колоду</h2>
+            <p>Невозможно собрать колоду, отсутствуют карты:</p>
+            <ul>{deckAlert.map((name, index) => <li key={`${name}-${index}`}>{name}</li>)}</ul>
+            <button className="match-primary-button" type="button" onClick={() => setDeckAlert([])}>Понятно</button>
           </section>
         </div>
       )}
