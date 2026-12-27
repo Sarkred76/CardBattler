@@ -35,6 +35,8 @@ type BattleInfo = {
   turn_player_name: string;
   first_player_name: string;
   is_first_player: boolean;
+  turn_started_at: number;
+  turn_seconds_remaining: number;
 };
 type AuthResponse = { ok: boolean; player: Player };
 type ScreenState =
@@ -101,6 +103,11 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [firstTurnNotice, setFirstTurnNotice] = useState('');
   const [turnSubmitting, setTurnSubmitting] = useState(false);
+  const [turnSeconds, setTurnSeconds] = useState(60);
+  const [drawnCardIds, setDrawnCardIds] = useState<number[]>([]);
+  const [chargesPulsing, setChargesPulsing] = useState(false);
+  const previousBattleRef = useRef<BattleInfo | null>(null);
+  const timeoutTriggeredRef = useRef(false);
   const battleScreenRef = useRef<HTMLElement | null>(null);
   const preloadedBattleImagesRef = useRef('');
   const searchStartedAt = useRef<number | null>(null);
@@ -250,12 +257,13 @@ export default function App() {
     setSearchOpen(false); setMatchStatus('idle'); setMatchError('');
   };
 
-  const endBattleTurn = async () => {
-    if (!battleInfo?.is_my_turn || turnSubmitting) return;
+  const endBattleTurn = async (timedOut = false) => {
+    if (!battleInfo || (!battleInfo.is_my_turn && !timedOut) || turnSubmitting) return;
     setTurnSubmitting(true);
     try {
       const body = await postMatchmaking('/api/matchmaking/end-turn');
       if (body.battle) setBattleInfo(body.battle);
+      timeoutTriggeredRef.current = false;
     } catch (error) {
       setMatchError(error instanceof Error ? error.message : 'Не удалось передать ход.');
     } finally { setTurnSubmitting(false); }
@@ -338,6 +346,40 @@ export default function App() {
     preloadedBattleImagesRef.current = preloadKey;
     preloadBattleImages(urls);
   }, [battleInfo]);
+
+  useEffect(() => {
+    if (!battleInfo) return;
+    const previous = previousBattleRef.current;
+    if (previous && previous.lobby_id === battleInfo.lobby_id) {
+      const previousIds = new Set(previous.hand.map((card) => card.id));
+      const added = battleInfo.hand.filter((card) => !previousIds.has(card.id)).map((card) => card.id);
+      if (added.length) {
+        setDrawnCardIds(added);
+        window.setTimeout(() => setDrawnCardIds([]), 1150);
+      }
+      if (battleInfo.charges > previous.charges || battleInfo.max_charges > previous.max_charges) {
+        setChargesPulsing(true);
+        window.setTimeout(() => setChargesPulsing(false), 1050);
+      }
+      if (previous.turn_started_at !== battleInfo.turn_started_at) timeoutTriggeredRef.current = false;
+    }
+    previousBattleRef.current = battleInfo;
+  }, [battleInfo]);
+
+  useEffect(() => {
+    if (!battleInfo?.turn_started_at || view !== 'battle') return;
+    const update = () => {
+      const remaining = Math.max(0, 60 - Math.floor(Date.now() / 1000 - battleInfo.turn_started_at));
+      setTurnSeconds(remaining);
+      if (remaining <= 0 && !timeoutTriggeredRef.current && !turnSubmitting) {
+        timeoutTriggeredRef.current = true;
+        void endBattleTurn(true);
+      }
+    };
+    update();
+    const timer = window.setInterval(update, 250);
+    return () => window.clearInterval(timer);
+  }, [battleInfo?.turn_started_at, view, turnSubmitting]);
 
   useEffect(() => {
     if (!battleInfo?.lobby_id) return;
@@ -468,7 +510,7 @@ export default function App() {
                 <div className="battle-hand-label">ВАША РУКА <span>{battleInfo.hand.length} КАРТ</span></div>
                 <div className="battle-hand-cards">
                   {battleInfo.hand.map((card, index) => <article
-                    className="battle-hand-card" key={card.id}
+                    className={`battle-hand-card${drawnCardIds.includes(card.id) ? ' battle-card-draw-in' : ''}`} key={card.id}
                     style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 54}px)) translateY(38px) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 9}deg)` } as CSSProperties}
                     onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }}
                     onPointerLeave={() => setPreviewCard(null)}
@@ -495,7 +537,7 @@ export default function App() {
                   </article>)}
                 </div>
               </div>
-              <div className="battle-resources"><div className="battle-charges"><span>⚡</span><b>{battleInfo.charges}/{battleInfo.max_charges}</b><small>ЗАРЯДЫ</small></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b><small>КОЛОДА</small></div></div>
+              <div className="battle-resources"><div className={`battle-charges${chargesPulsing ? ' battle-charges-pulse' : ''}`}><span>⚡</span><b>{battleInfo.charges}/{battleInfo.max_charges}</b><small>ЗАРЯДЫ</small></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b><small>КОЛОДА</small></div></div>
             </div>
           </div>
           {firstTurnNotice && <div role="status" style={{ position: 'absolute', top: '12%', left: '50%', transform: 'translateX(-50%)', zIndex: 30, padding: '10px 18px', borderRadius: 12, background: 'rgba(20, 24, 36, .94)', color: '#fff', fontWeight: 700, boxShadow: '0 6px 24px rgba(0,0,0,.35)', whiteSpace: 'nowrap' }}>{firstTurnNotice}</div>}
@@ -503,9 +545,12 @@ export default function App() {
             <button type="button" className="battle-fullscreen-button" onClick={toggleBattleFullscreen}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>
             <button type="button" className="match-primary-button" onClick={finishMatchTest}>Завершить тест</button>
           </div>
-          <div style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', zIndex: 25, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-            <span style={{ color: '#fff', fontSize: 11, fontWeight: 700, textShadow: '0 1px 5px #000', writingMode: 'vertical-rl' }}>{battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</span>
-            <button type="button" className="match-primary-button" onClick={endBattleTurn} disabled={!battleInfo.is_my_turn || turnSubmitting} style={{ writingMode: 'vertical-rl', minHeight: 116, padding: '14px 10px', opacity: battleInfo.is_my_turn ? 1 : .45, cursor: battleInfo.is_my_turn ? 'pointer' : 'not-allowed' }}>{turnSubmitting ? 'ПЕРЕДАЧА…' : 'ЗАКОНЧИТЬ ХОД'}</button>
+          <div className="battle-turn-controls">
+            <div className={`battle-turn-status${battleInfo.is_my_turn ? ' is-my-turn' : ''}`}>{battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</div>
+            <button type="button" className="battle-end-turn-button" onClick={() => void endBattleTurn()} disabled={!battleInfo.is_my_turn || turnSubmitting}>
+              <span>{turnSubmitting ? 'ПЕРЕДАЧА…' : 'ЗАКОНЧИТЬ ХОД'}</span>
+              <b className="battle-turn-timer" style={{ color: `hsl(${Math.max(0, turnSeconds >= 30 ? 55 + ((turnSeconds - 30) / 30) * 65 : ((turnSeconds - 10) / 20) * 55)}, 82%, 58%)` }}>{`0:${String(turnSeconds).padStart(2, '0')}`}</b>
+            </button>
           </div>
           {previewCard && <div className="battle-card-preview" role="dialog" aria-label={`Карта ${previewCard.title}`}>
             <div className="battle-preview-art">
