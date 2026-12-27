@@ -293,3 +293,66 @@ h1, h2, p { margin-top: 0; }
   .deck-slot { min-width: 0; }
   .deck-alert-modal { padding: 26px 18px 18px; }
 }
+
+/* Filter: show only cards that can currently be added to the deck. */
+.deck-eligible-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 13px;
+  padding: 10px 9px;
+  border: 1px solid rgba(215,184,117,.2);
+  border-radius: 4px;
+  background: rgba(215,184,117,.045);
+  cursor: pointer;
+  user-select: none;
+}
+.deck-eligible-copy { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.deck-eligible-copy b { color: #e8dfce; font-size: 10px; font-weight: 600; }
+.deck-eligible-copy small { color: #8f96a3; font-size: 8px; line-height: 1.35; }
+.deck-eligible-toggle input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+.deck-eligible-switch {
+  position: relative;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 20px;
+  border: 1px solid rgba(160,166,178,.35);
+  border-radius: 20px;
+  background: #303541;
+  transition: background .18s ease, border-color .18s ease;
+}
+.deck-eligible-switch::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #aeb3bd;
+  content: '';
+  transition: transform .18s ease, background .18s ease;
+}
+.deck-eligible-toggle input:checked + .deck-eligible-switch {
+  border-color: rgba(241,216,156,.8);
+  background: rgba(215,184,117,.35);
+}
+.deck-eligible-toggle input:checked + .deck-eligible-switch::after {
+  transform: translateX(16px);
+  background: var(--gold-bright);
+}
+.deck-eligible-toggle input:focus-visible + .deck-eligible-switch {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 3px;
+}
+@media (max-width: 560px) {
+  .deck-eligible-toggle { grid-column: 1 / -1; margin-top: 5px; }
+}

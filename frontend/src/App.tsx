@@ -44,6 +44,7 @@ export default function App() {
   const [page, setPage] = useState(0);
   const [sortMode, setSortMode] = useState<'id' | 'rarity-asc' | 'rarity-desc'>('id');
   const [rarityFilter, setRarityFilter] = useState('Все редкости');
+  const [onlyDeckEligible, setOnlyDeckEligible] = useState(false);
   const [selectedCard, setSelectedCard] = useState<Card | null>(null);
   const [deckIds, setDeckIds] = useState<number[]>([]);
   const [savedDeckIds, setSavedDeckIds] = useState<number[] | null>(null);
@@ -215,7 +216,11 @@ export default function App() {
   }, [cards]);
 
   const visibleCards = useMemo(() => {
-    const filtered = rarityFilter === 'Все редкости' ? [...cards] : cards.filter((card) => card.rarity === rarityFilter);
+    const filtered = cards.filter((card) => {
+      const rarityMatches = rarityFilter === 'Все редкости' || card.rarity === rarityFilter;
+      const canAddToDeck = card.count > 0 && card.stats_available === true && !card.unavailable && card.rarity.toLowerCase() !== 'highlight';
+      return rarityMatches && (!onlyDeckEligible || canAddToDeck);
+    });
     if (sortMode === 'id') filtered.sort((a, b) => a.id - b.id);
     else {
       const direction = sortMode === 'rarity-asc' ? 1 : -1;
@@ -228,7 +233,7 @@ export default function App() {
       });
     }
     return filtered;
-  }, [cards, rarityFilter, sortMode]);
+  }, [cards, rarityFilter, sortMode, onlyDeckEligible]);
 
   const pageCount = Math.max(1, Math.ceil(visibleCards.length / PAGE_SIZE));
   const pageCards = visibleCards.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -341,6 +346,11 @@ export default function App() {
                 <select id="rarity-filter" value={rarityFilter} onChange={(event) => { setRarityFilter(event.target.value); setPage(0); }}>
                   <option>Все редкости</option>{rarities.map((rarity) => <option key={rarity}>{rarity}</option>)}
                 </select>
+                <label className="deck-eligible-toggle">
+                  <span className="deck-eligible-copy"><b>Только доступные</b><small>Есть у вас и подходят для колоды</small></span>
+                  <input type="checkbox" checked={onlyDeckEligible} onChange={(event) => { setOnlyDeckEligible(event.target.checked); setPage(0); }} aria-label="Показывать только карты, доступные для добавления в колоду" />
+                  <span className="deck-eligible-switch" aria-hidden="true" />
+                </label>
                 <div className="collection-total"><span>В каталоге</span><b>{visibleCards.length}</b><span>карточек</span></div>
                 <div className="deck-builder">
                   <div className="deck-builder-heading"><span>МОЯ КОЛОДА</span><b>{deckIds.length}/15</b></div>
@@ -362,7 +372,7 @@ export default function App() {
               </aside>
 
               <div className="collection-content">
-                {visibleCards.length === 0 ? <div className="empty-collection">В каталоге пока нет карточек этой редкости.</div> : (
+                {visibleCards.length === 0 ? <div className="empty-collection">Нет карт, подходящих под выбранные фильтры.</div> : (
                   <div className="cards-grid">
                     {pageCards.map((card) => (
                       <article className={`collection-card-item ${card.count === 0 ? 'not-owned' : 'owned'} ${card.stats_available && !card.unavailable ? 'card-expandable' : ''}`} key={card.id}>
