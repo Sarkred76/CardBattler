@@ -5,6 +5,8 @@ import hashlib
 import time
 import uuid
 import threading
+import random
+import json
 from pathlib import Path
 from typing import Any
 from io import BytesIO
@@ -464,13 +466,40 @@ def _ensure_matchmaking_schema(conn) -> None:
                 player2_photo_url TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'active',
                 created_at DOUBLE PRECISION NOT NULL,
-                finished_at DOUBLE PRECISION
+                finished_at DOUBLE PRECISION,
+                first_player_id TEXT,
+                turn_player_id TEXT,
+                player1_deck JSONB NOT NULL DEFAULT '[]'::jsonb,
+                player2_deck JSONB NOT NULL DEFAULT '[]'::jsonb,
+                player1_hand JSONB NOT NULL DEFAULT '[]'::jsonb,
+                player2_hand JSONB NOT NULL DEFAULT '[]'::jsonb,
+                player1_charges INTEGER NOT NULL DEFAULT 1,
+                player2_charges INTEGER NOT NULL DEFAULT 1,
+                player1_max_charges INTEGER NOT NULL DEFAULT 1,
+                player2_max_charges INTEGER NOT NULL DEFAULT 1,
+                player1_turns INTEGER NOT NULL DEFAULT 0,
+                player2_turns INTEGER NOT NULL DEFAULT 0
             )
         """)
         # Safe migrations for installations created by the earlier matchmaking test.
         conn.execute("ALTER TABLE miniapp_match_queue ADD COLUMN IF NOT EXISTS photo_url TEXT NOT NULL DEFAULT ''")
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS player1_photo_url TEXT NOT NULL DEFAULT ''")
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS player2_photo_url TEXT NOT NULL DEFAULT ''")
+        conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS first_player_id TEXT")
+        conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS turn_player_id TEXT")
+        for column, definition in [
+            ("player1_deck", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
+            ("player2_deck", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
+            ("player1_hand", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
+            ("player2_hand", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
+            ("player1_charges", "INTEGER NOT NULL DEFAULT 1"),
+            ("player2_charges", "INTEGER NOT NULL DEFAULT 1"),
+            ("player1_max_charges", "INTEGER NOT NULL DEFAULT 1"),
+            ("player2_max_charges", "INTEGER NOT NULL DEFAULT 1"),
+            ("player1_turns", "INTEGER NOT NULL DEFAULT 0"),
+            ("player2_turns", "INTEGER NOT NULL DEFAULT 0"),
+        ]:
+            conn.execute(f"ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS {column} {definition}")
         _MATCH_SCHEMA_READY = True
 
 
@@ -484,45 +513,74 @@ def _telegram_photo_url(init_data: str, profile: dict[str, Any]) -> str:
         return ""
 
 
+def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: str) -> None:
+    """Shuffle both saved decks and deal the opening two cards exactly once."""
+    decks = []
+    hands = []
+    for player_id in (player1_id, player2_id):
+        deck = _saved_deck_ids(player_id)
+        random.shuffle(deck)
+        hands.append(deck[:2])
+        decks.append(deck[2:])
+    first_player_id = random.choice([player1_id, player2_id])
+    conn.execute(
+        "UPDATE miniapp_match_lobbies SET first_player_id=%s, turn_player_id=%s, "
+        "player1_deck=%s::jsonb, player2_deck=%s::jsonb, player1_hand=%s::jsonb, player2_hand=%s::jsonb, "
+        "player1_charges=1, player2_charges=1, player1_max_charges=1, player2_max_charges=1, "
+        "player1_turns=CASE WHEN %s=player1_id THEN 1 ELSE 0 END, "
+        "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END WHERE lobby_id=%s",
+        (first_player_id, first_player_id, json.dumps(decks[0]), json.dumps(decks[1]),
+         json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id, lobby_id),
+    )
+
+
 def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any]) -> dict[str, Any]:
-    """Build a lightweight test battlefield snapshot for both matched clients."""
+    """Build the authoritative battlefield snapshot for the current player."""
     lobby = conn.execute(
-        "SELECT lobby_id, player1_id, player1_name, player2_id, player2_name, player1_photo_url, player2_photo_url "
+        "SELECT lobby_id, player1_id, player1_name, player2_id, player2_name, player1_photo_url, player2_photo_url, "
+        "first_player_id, turn_player_id, player1_deck, player2_deck, player1_hand, player2_hand, "
+        "player1_charges, player2_charges, player1_max_charges, player2_max_charges "
         "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
         "ORDER BY created_at DESC LIMIT 1", (user_id, user_id)
     ).fetchone()
     if not lobby:
         return {}
-    lobby_id, p1_id, p1_name, p2_id, p2_name, p1_photo, p2_photo = lobby
+    if not lobby[7] or not lobby[8]:
+        _initialize_lobby_state(conn, lobby[0], lobby[1], lobby[3])
+        return _battle_payload(conn, user_id, init_data, profile)
+    (lobby_id, p1_id, p1_name, p2_id, p2_name, p1_photo, p2_photo, first_player_id, turn_player_id,
+     p1_deck, p2_deck, p1_hand, p2_hand, p1_charges, p2_charges, p1_max, p2_max) = lobby
     is_first = user_id == p1_id
     opponent_name = p2_name if is_first else p1_name
     opponent_photo = p2_photo if is_first else p1_photo
-    own_deck = _saved_deck_ids(user_id)
+    own_hand = p1_hand if is_first else p2_hand
+    opponent_hand = p2_hand if is_first else p1_hand
+    own_deck = p1_deck if is_first else p2_deck
+    own_charges = p1_charges if is_first else p2_charges
+    own_max = p1_max if is_first else p2_max
     catalogue = {item["id"]: item for item in read_card_catalogue()}
     auth_query = quote(init_data, safe="")
     hand = []
-    for card_id in own_deck[:5]:
-        card = catalogue.get(card_id)
+    for card_id in (own_hand or []):
+        card = catalogue.get(int(card_id))
         if not card:
             continue
         media_type = str(card.get("media_type") or "photo").lower()
         endpoint = "media" if media_type in {"animation", "video"} else "thumbnail"
         hand.append({
-            "id": card_id,
-            "title": card["title"],
-            "rarity": card["rarity"],
+            "id": int(card_id), "title": card["title"], "rarity": card["rarity"],
             "image_url": f"/api/cards/{card_id}/{endpoint}?init_data={auth_query}",
-            "value": card.get("value", 0),
-            "attack": card.get("attack", 0),
-            "hp": card.get("hp", 0),
+            "value": card.get("value", 0), "attack": card.get("attack", 0), "hp": card.get("hp", 0),
         })
+    first_name = p1_name if first_player_id == p1_id else p2_name
     return {
         "lobby_id": lobby_id,
         "player": {"name": _display_player_name(profile), "photo_url": _telegram_photo_url(init_data, profile), "health": 30},
-        "opponent": {"name": opponent_name, "photo_url": opponent_photo or "", "health": 30, "hand_count": 5},
-        "hand": hand,
-        "deck_remaining": max(0, len(own_deck) - len(hand)),
-        "charges": 0,
+        "opponent": {"name": opponent_name, "photo_url": opponent_photo or "", "health": 30, "hand_count": len(opponent_hand or [])},
+        "hand": hand, "deck_remaining": len(own_deck or []), "charges": own_charges,
+        "max_charges": own_max, "is_my_turn": turn_player_id == user_id,
+        "turn_player_name": p1_name if turn_player_id == p1_id else p2_name,
+        "first_player_name": first_name, "is_first_player": first_player_id == user_id,
     }
 
 
@@ -584,6 +642,7 @@ def _try_match_player(conn, user_id: str) -> None:
         "DELETE FROM miniapp_match_queue WHERE user_id IN (%s, %s)",
         (user_id, opponent_id),
     )
+    _initialize_lobby_state(conn, lobby_id, user_id, opponent_id)
 
 
 def _match_status(conn, user_id: str) -> dict[str, Any]:
@@ -788,6 +847,55 @@ def matchmaking_status(payload: MatchmakingRequest) -> dict[str, Any]:
     except Exception as exc:
         print(f"Matchmaking status failed: {type(exc).__name__}: {exc}", flush=True)
         raise HTTPException(status_code=503, detail="Не удалось проверить поиск игры.") from exc
+
+
+@app.post("/api/matchmaking/end-turn")
+def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
+    user_id, profile = verify_miniapp_user(payload.init_data)
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            lobby = conn.execute(
+                "SELECT lobby_id, player1_id, player2_id, turn_player_id, player1_deck, player2_deck, "
+                "player1_hand, player2_hand, player1_max_charges, player2_max_charges, player1_turns, player2_turns "
+                "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
+                "ORDER BY created_at DESC LIMIT 1 FOR UPDATE", (user_id, user_id)
+            ).fetchone()
+            if not lobby:
+                raise HTTPException(status_code=409, detail="Активный матч не найден.")
+            (lobby_id, p1, p2, turn_player, d1, d2, h1, h2, m1, m2, t1, t2) = lobby
+            if turn_player != user_id:
+                raise HTTPException(status_code=409, detail="Сейчас ход противника.")
+            next_player = p2 if user_id == p1 else p1
+            next_is_p1 = next_player == p1
+            deck = list(d1 if next_is_p1 else d2 or [])
+            hand = list(h1 if next_is_p1 else h2 or [])
+            maximum = min(5, (m1 if next_is_p1 else m2) + 1)
+            turns = (t1 if next_is_p1 else t2) + 1
+            if deck:
+                drawn = deck.pop(0)
+                if len(hand) < 5:
+                    hand.append(drawn)
+                # At five cards the top card is intentionally burned.
+            if next_is_p1:
+                conn.execute(
+                    "UPDATE miniapp_match_lobbies SET turn_player_id=%s, player1_deck=%s::jsonb, player1_hand=%s::jsonb, "
+                    "player1_max_charges=%s, player1_charges=%s, player1_turns=%s WHERE lobby_id=%s",
+                    (next_player, json.dumps(deck), json.dumps(hand), maximum, maximum, turns, lobby_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE miniapp_match_lobbies SET turn_player_id=%s, player2_deck=%s::jsonb, player2_hand=%s::jsonb, "
+                    "player2_max_charges=%s, player2_charges=%s, player2_turns=%s WHERE lobby_id=%s",
+                    (next_player, json.dumps(deck), json.dumps(hand), maximum, maximum, turns, lobby_id),
+                )
+            return {"ok": True, "status": "matched", "battle": _battle_payload(conn, user_id, payload.init_data, profile)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Battle end turn failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось передать ход.") from exc
 
 
 @app.post("/api/matchmaking/cancel")
