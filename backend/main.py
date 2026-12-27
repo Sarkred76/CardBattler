@@ -233,19 +233,15 @@ def get_collection(payload: CollectionRequest) -> dict[str, Any]:
         if card["rarity"].strip().lower() == "limited":
             continue
         card["count"] = counts.get(card["id"], 0)
-        # Highlight cards are intentionally not rendered until their game media
-        # format is supported. Do not request or transfer their original files.
-        if card["rarity"].strip().lower() == "highlight" or not card.get("stats_available", False):
-            card["image_url"] = ""
-            card["unavailable"] = True
-        else:
-            card["unavailable"] = False
-            auth_query = quote(payload.init_data, safe="")
-            if card["media_type"].lower() in {"animation", "video"}:
-                if card["media_source"] == "file_id" and card["has_file"]:
-                    card["image_url"] = f"/api/cards/{card['id']}/media?init_data={auth_query}"
-            elif card["image_url"] or (card["media_source"] == "file_id" and card["has_file"]):
-                card["image_url"] = f"/api/cards/{card['id']}/thumbnail?init_data={auth_query}"
+        # Media availability is independent from battle-stat availability:
+        # show card artwork in the collection even when a card cannot be played.
+        card["unavailable"] = not card.get("stats_available", False)
+        auth_query = quote(payload.init_data, safe="")
+        if card["media_type"].lower() in {"animation", "video"}:
+            if card["media_source"] == "file_id" and card["has_file"]:
+                card["image_url"] = f"/api/cards/{card['id']}/media?init_data={auth_query}"
+        elif card["image_url"] or (card["media_source"] == "file_id" and card["has_file"]):
+            card["image_url"] = f"/api/cards/{card['id']}/thumbnail?init_data={auth_query}"
         card.pop("has_file", None)
         card.pop("media_source", None)
     cards = [card for card in cards if card["rarity"].strip().lower() != "limited"]
@@ -487,9 +483,6 @@ def get_card_thumbnail(
         if not row or not isinstance(row[0], dict):
             raise HTTPException(status_code=404, detail="Карточка не найдена.")
         card = row[0]
-        if str(card.get("rarity") or "").strip().lower() == "highlight":
-            raise HTTPException(status_code=404, detail="Карточки Highlight пока недоступны.")
-
         cache_path = _thumbnail_cache_path(card_id, card)
         # Serialize cache misses within this worker. Re-check after acquiring the
         # lock because another request may have finished generating the thumbnail.
