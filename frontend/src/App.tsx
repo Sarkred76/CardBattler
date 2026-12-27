@@ -752,15 +752,12 @@ export default function App() {
             <div className="hero-current-panel">
               <div className="hero-current-avatar"><img src={selectedHeroId === null ? '/heroes/dc-pd-officer.png' : heroCards.find((card) => card.id === selectedHeroId)?.image_url || '/heroes/dc-pd-officer.png'} alt="Текущий герой" /></div>
               <div className="hero-current-copy"><span>ТЕКУЩИЙ ГЕРОЙ</span><b>{selectedHeroId === null ? 'DC PD Officer' : heroCards.find((card) => card.id === selectedHeroId)?.title || 'Выбранный герой'}</b><small>{selectedHeroId === null ? 'Бесплатный базовый герой, доступен каждому игроку' : 'Эта карта отображается вместо базового героя в бою'}</small></div>
-              {selectedHeroId !== null && <button className="hero-reset-button" type="button" disabled={heroSaving} onClick={() => void chooseHero(null)}>Вернуть базового</button>}
             </div>
             {heroNotice && <p className="hero-notice">{heroNotice}</p>}
             <div className="cards-grid hero-cards-grid">
               <article className={`collection-card-item owned hero-card-item hero-base-card${selectedHeroId === null ? ' hero-card-selected' : ''}`}>
                 <button className="card-artwork card-artwork-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)} aria-label="Выбрать DC PD Officer">
                   <img src="/heroes/dc-pd-officer.png" alt="DC PD Officer" loading="lazy" decoding="async" />
-                  <span className="hero-base-ribbon">БАЗОВЫЙ · БЕСПЛАТНО</span>
-                  {selectedHeroId === null && <span className="hero-selected-mark">✓ ВЫБРАН</span>}
                 </button>
                 <div className="card-title" title="DC PD Officer">DC PD Officer</div>
                 <div className="card-rarity">БАЗОВЫЙ ГЕРОЙ</div>
@@ -773,7 +770,6 @@ export default function App() {
                 <button className="card-artwork card-artwork-button" type="button" disabled={!card.image_url} onClick={() => void chooseHero(card.id)} aria-label={`Выбрать ${card.title} героем`}>
                   {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" decoding="async" /> : <span className="card-unavailable">Недоступно</span>}
                   <span className="card-id">#{card.id}</span>
-                  {selectedHeroId === card.id && <span className="hero-selected-mark">✓ ВЫБРАН</span>}
                 </button>
                 <div className="card-title" title={card.title}>{card.title}</div>
                 <div className="card-rarity">LIMITED</div>
