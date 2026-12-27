@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 type Player = {
   id: string;
@@ -45,6 +45,14 @@ export default function App() {
   const [sortMode, setSortMode] = useState<'id' | 'rarity-asc' | 'rarity-desc'>('id');
   const [rarityFilter, setRarityFilter] = useState('Все редкости');
   const [selectedCard, setSelectedCard] = useState<Card | null>(null);
+  const [onlineCount, setOnlineCount] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [matchStatus, setMatchStatus] = useState<'idle' | 'searching' | 'matched'>('idle');
+  const [opponentName, setOpponentName] = useState('');
+  const [searchSeconds, setSearchSeconds] = useState(0);
+  const [matchError, setMatchError] = useState('');
+  const searchStartedAt = useRef<number | null>(null);
+  const matchPollRef = useRef<number | null>(null);
 
   useEffect(() => {
     const telegram = window.Telegram?.WebApp;
@@ -101,6 +109,44 @@ export default function App() {
     }
   };
 
+  const postMatchmaking = async (path: string) => {
+    const response = await fetch(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ init_data: initData }),
+    });
+    const body = await response.json() as { detail?: string; status?: string; opponent_name?: string; online_count?: number };
+    if (!response.ok) throw new Error(body.detail || 'Ошибка запроса к серверу.');
+    return body;
+  };
+
+  const startGameSearch = async () => {
+    setMatchError(''); setOpponentName(''); setSearchSeconds(0);
+    searchStartedAt.current = Date.now();
+    setSearchOpen(true); setMatchStatus('searching');
+    try {
+      const body = await postMatchmaking('/api/matchmaking/search');
+      if (body.status === 'matched') { setMatchStatus('matched'); setOpponentName(body.opponent_name || 'Игрок'); }
+    } catch (error) {
+      setMatchError(error instanceof Error ? error.message : 'Не удалось начать поиск.');
+      setMatchStatus('idle');
+    }
+  };
+
+  const cancelGameSearch = async () => {
+    if (matchPollRef.current !== null) window.clearInterval(matchPollRef.current);
+    matchPollRef.current = null;
+    try { await postMatchmaking('/api/matchmaking/cancel'); } catch { /* closing the dialog is still allowed */ }
+    setSearchOpen(false); setMatchStatus('idle'); setMatchError('');
+  };
+
+  const finishMatchTest = async () => {
+    try { await postMatchmaking('/api/matchmaking/finish'); }
+    catch (error) { setMatchError(error instanceof Error ? error.message : 'Не удалось завершить тест.'); return; }
+    if (matchPollRef.current !== null) window.clearInterval(matchPollRef.current);
+    matchPollRef.current = null;
+    setSearchOpen(false); setMatchStatus('idle'); setOpponentName(''); setSearchSeconds(0);
+  };
+
   const rarities = useMemo(() => {
     const unique = Array.from(new Set(cards.map((card) => card.rarity)));
     return [...RARITY_ORDER.filter((rarity) => unique.includes(rarity)), ...unique.filter((rarity) => !RARITY_ORDER.includes(rarity)).sort()];
@@ -125,6 +171,38 @@ export default function App() {
   const pageCount = Math.max(1, Math.ceil(visibleCards.length / PAGE_SIZE));
   const pageCards = visibleCards.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
+  useEffect(() => {
+    if (screen.status !== 'ready' || !initData) return;
+    let stopped = false;
+    const ping = async () => {
+      try {
+        const body = await postMatchmaking('/api/presence');
+        if (!stopped && typeof body.online_count === 'number') setOnlineCount(body.online_count);
+      } catch { /* presence is best-effort; do not interrupt the app */ }
+    };
+    void ping();
+    const timer = window.setInterval(ping, 15000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [screen.status, initData]);
+
+  useEffect(() => {
+    if (!searchOpen || matchStatus !== 'searching') return;
+    const tick = async () => {
+      if (searchStartedAt.current !== null) setSearchSeconds(Math.floor((Date.now() - searchStartedAt.current) / 1000));
+      try {
+        const body = await postMatchmaking('/api/matchmaking/status');
+        if (body.status === 'matched') {
+          setMatchStatus('matched'); setOpponentName(body.opponent_name || 'Игрок');
+        }
+      } catch (error) {
+        setMatchError(error instanceof Error ? error.message : 'Ошибка проверки поиска.');
+      }
+    };
+    void tick();
+    matchPollRef.current = window.setInterval(() => { void tick(); }, 1000);
+    return () => { if (matchPollRef.current !== null) window.clearInterval(matchPollRef.current); matchPollRef.current = null; };
+  }, [searchOpen, matchStatus, initData]);
+
   return (
     <main className="app-shell">
       <div className="ambient ambient-one" />
@@ -132,7 +210,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand-mark" aria-hidden="true"><span>✦</span></div>
         <div className="brand-copy"><span className="brand-kicker">BAT COLLECTION</span><span className="brand-name">CARD ARENA</span></div>
-        <div className="online-indicator"><span /> MINI APP</div>
+        <div className="online-indicator"><span /> <b>{onlineCount}</b> ОНЛАЙН</div>
       </header>
 
       {screen.status === 'loading' && (
@@ -166,8 +244,8 @@ export default function App() {
           <section className="menu-section">
             <div className="section-heading"><div><p className="eyebrow">ВЫБЕРИ СВОЙ ПУТЬ</p><h2>Главное меню</h2></div><span className="chapter-label">ГЛАВА I · НАЧАЛО</span></div>
             <div className="menu-grid">
-              <button className="menu-card battle-card" type="button" disabled aria-disabled="true">
-                <span className="menu-icon battle-icon">⚔</span><span className="menu-card-copy"><span className="menu-card-title">Поиск игры</span><span className="menu-card-description">Найди достойного противника</span></span><span className="coming-soon">СКОРО</span><span className="menu-arrow">↗</span>
+              <button className="menu-card battle-card active-menu-card" type="button" onClick={startGameSearch}>
+                <span className="menu-icon battle-icon">⚔</span><span className="menu-card-copy"><span className="menu-card-title">Поиск игры</span><span className="menu-card-description">Найди достойного противника</span></span><span className="menu-arrow">↗</span>
               </button>
               <button className="menu-card collection-card active-menu-card" type="button" onClick={openCollection}>
                 <span className="menu-icon collection-icon">▤</span><span className="menu-card-copy"><span className="menu-card-title">Коллекция</span><span className="menu-card-description">Твои карты и будущие колоды</span></span><span className="menu-arrow">↗</span>
@@ -239,6 +317,32 @@ export default function App() {
             </div>
           )}
         </section>
+      )}
+
+      {searchOpen && (
+        <div className="match-modal-backdrop" role="presentation">
+          <section className="match-modal" role="dialog" aria-modal="true" aria-label="Поиск игры">
+            <button className="match-modal-close" type="button" onClick={matchStatus === 'matched' ? finishMatchTest : cancelGameSearch} aria-label="Закрыть">×</button>
+            <p className="eyebrow">АРЕНА · ТЕСТ МАТЧМЕЙКИНГА</p>
+            {matchStatus === 'searching' ? <>
+              <div className="match-search-emblem">⚔</div>
+              <h2>Поиск противника</h2>
+              <p className="match-modal-copy">Ищем другого игрока, который тоже ожидает матч.</p>
+              <div className="match-timer">{String(Math.floor(searchSeconds / 60)).padStart(2, '0')}:{String(searchSeconds % 60).padStart(2, '0')}</div>
+              <div className="match-search-dots"><span /><span /><span /></div>
+              {matchError && <p className="match-error">{matchError}</p>}
+              <button className="match-secondary-button" type="button" onClick={cancelGameSearch}>Отменить поиск</button>
+            </> : <>
+              <div className="match-found-icon">✓</div>
+              <h2>Матч найден</h2>
+              <p className="match-modal-copy">Ваш противник:</p>
+              <div className="match-opponent">{opponentName}</div>
+              <p className="match-test-note">Лобби создано. Боевая часть пока отключена — это тест поиска игроков.</p>
+              {matchError && <p className="match-error">{matchError}</p>}
+              <button className="match-primary-button" type="button" onClick={finishMatchTest}>Завершить тест</button>
+            </>}
+          </section>
+        </div>
       )}
 
       {selectedCard && (
