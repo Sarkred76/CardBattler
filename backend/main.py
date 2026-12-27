@@ -701,7 +701,7 @@ def _hero_photo_url(conn, user_id: str, init_data: str, catalogue: dict[int, dic
         owned_ids = (owned_row[0].get("cards", []) if owned_row and isinstance(owned_row[0], dict) else [])
         card_id = int(row[0])
         card = catalogue.get(card_id) if card_id in {int(value) for value in owned_ids if str(value).isdigit()} else None
-        if card and bool(card.get("hero", False)):
+        if card and bool(card.get("is_hero", False)):
             if card.get("media_source") == "file_id" and card.get("has_file"):
                 endpoint = "media" if str(card.get("media_type") or "").lower() in {"animation", "video"} else "thumbnail"
                 return f"/api/cards/{int(card['id'])}/{endpoint}?init_data={quote(init_data, safe='')}"
