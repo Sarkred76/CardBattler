@@ -203,16 +203,8 @@ def read_card_catalogue() -> list[dict[str, Any]]:
 def get_collection(payload: CollectionRequest) -> dict[str, Any]:
     """Return the complete catalogue and this player's card counts."""
     user_id, profile = verify_miniapp_user(payload.init_data)
-    owned = profile.get("cards", [])
-    if not isinstance(owned, list):
-        owned = []
-    counts: dict[int, int] = {}
-    for value in owned:
-        try:
-            card_id = int(value)
-        except (TypeError, ValueError):
-            continue
-        counts[card_id] = counts.get(card_id, 0) + 1
+    counts = _owned_card_counts(profile)
+    saved_deck = _saved_deck_ids(user_id)
 
     cards = read_card_catalogue()
     for card in cards:
@@ -232,7 +224,7 @@ def get_collection(payload: CollectionRequest) -> dict[str, Any]:
                 card["image_url"] = f"/api/cards/{card['id']}/thumbnail?init_data={auth_query}"
         card.pop("has_file", None)
         card.pop("media_source", None)
-    return {"ok": True, "player_id": user_id, "cards": cards}
+    return {"ok": True, "player_id": user_id, "cards": cards, "deck_ids": saved_deck}
 
 
 @app.get("/api/cards/{card_id}/media")
@@ -420,6 +412,13 @@ def _ensure_matchmaking_schema(conn) -> None:
             )
         """)
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS miniapp_decks (
+                user_id TEXT PRIMARY KEY,
+                card_ids JSONB NOT NULL,
+                updated_at DOUBLE PRECISION NOT NULL
+            )
+        """)
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS miniapp_match_lobbies (
                 lobby_id TEXT PRIMARY KEY,
                 player1_id TEXT NOT NULL,
@@ -514,6 +513,102 @@ class MatchmakingRequest(BaseModel):
     init_data: str = Field(min_length=1, max_length=16_384)
 
 
+class DeckSaveRequest(BaseModel):
+    init_data: str = Field(min_length=1, max_length=16_384)
+    card_ids: list[int] = Field(min_length=15, max_length=15)
+
+
+def _owned_card_counts(profile: dict[str, Any]) -> dict[int, int]:
+    owned = profile.get("cards", [])
+    if not isinstance(owned, list):
+        owned = []
+    counts: dict[int, int] = {}
+    for value in owned:
+        try:
+            card_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        counts[card_id] = counts.get(card_id, 0) + 1
+    return counts
+
+
+def _saved_deck_ids(user_id: str) -> list[int]:
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS miniapp_decks ("
+                "user_id TEXT PRIMARY KEY, card_ids JSONB NOT NULL, updated_at DOUBLE PRECISION NOT NULL)"
+            )
+            row = conn.execute(
+                "SELECT card_ids FROM miniapp_decks WHERE user_id=%s", (user_id,)
+            ).fetchone()
+        if not row:
+            return []
+        raw_ids = row[0] if isinstance(row[0], list) else []
+        return [int(value) for value in raw_ids]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Saved deck read failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось загрузить сохранённую колоду.") from exc
+
+
+def _validate_deck(user_id: str, profile: dict[str, Any], card_ids: list[int]) -> list[str]:
+    """Return names of cards no longer owned in sufficient quantities or not playable."""
+    owned_counts = _owned_card_counts(profile)
+    catalogue = {card["id"]: card for card in read_card_catalogue()}
+    selected_counts: dict[int, int] = {}
+    for card_id in card_ids:
+        selected_counts[card_id] = selected_counts.get(card_id, 0) + 1
+
+    missing: list[str] = []
+    for card_id, selected_count in selected_counts.items():
+        card = catalogue.get(card_id)
+        if card is None:
+            missing.append(f"Карточка #{card_id}")
+            continue
+        # Deck rule: exactly one copy of any card at most, regardless of owned quantity.
+        if selected_count > 1 or selected_count > owned_counts.get(card_id, 0) or not card.get("stats_available") or card["rarity"].strip().lower() == "highlight":
+            missing.append(card["title"])
+    return missing
+
+
+@app.post("/api/deck/save")
+def save_deck(payload: DeckSaveRequest) -> dict[str, Any]:
+    user_id, profile = verify_miniapp_user(payload.init_data)
+    if len(payload.card_ids) != 15:
+        raise HTTPException(status_code=400, detail="В колоде должно быть ровно 15 карт.")
+    missing = _validate_deck(user_id, profile, payload.card_ids)
+    if missing:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Невозможно собрать колоду, отсутствуют карты: " + ", ".join(missing),
+                "missing_cards": missing,
+            },
+        )
+    try:
+        from psycopg import connect
+        import json
+        with connect(get_database_conninfo()) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS miniapp_decks ("
+                "user_id TEXT PRIMARY KEY, card_ids JSONB NOT NULL, updated_at DOUBLE PRECISION NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO miniapp_decks(user_id, card_ids, updated_at) VALUES (%s, %s::jsonb, %s) "
+                "ON CONFLICT(user_id) DO UPDATE SET card_ids=EXCLUDED.card_ids, updated_at=EXCLUDED.updated_at",
+                (user_id, json.dumps(payload.card_ids), time.time()),
+            )
+        return {"ok": True, "card_ids": payload.card_ids, "message": "Колода сохранена."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Deck save failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось сохранить колоду.") from exc
+
+
 @app.post("/api/presence")
 def update_presence(payload: MatchmakingRequest) -> dict[str, Any]:
     user_id, profile = verify_miniapp_user(payload.init_data)
@@ -534,6 +629,18 @@ def update_presence(payload: MatchmakingRequest) -> dict[str, Any]:
 def start_matchmaking(payload: MatchmakingRequest) -> dict[str, Any]:
     user_id, profile = verify_miniapp_user(payload.init_data)
     name = _display_player_name(profile)
+    saved_deck = _saved_deck_ids(user_id)
+    if len(saved_deck) != 15:
+        raise HTTPException(status_code=409, detail="Сначала соберите и сохраните колоду из 15 карт в разделе «Коллекция».")
+    missing = _validate_deck(user_id, profile, saved_deck)
+    if missing:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Невозможно собрать колоду, отсутствуют карты: " + ", ".join(missing),
+                "missing_cards": missing,
+            },
+        )
     try:
         from psycopg import connect
         with connect(get_database_conninfo()) as conn:
