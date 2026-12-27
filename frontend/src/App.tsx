@@ -634,7 +634,7 @@ export default function App() {
           {draggingCardId !== null && dragPosition && (() => {
             const draggedCard = battleInfo.hand.find((item) => item.id === draggingCardId);
             return draggedCard ? <div className="battle-drag-ghost" style={{ left: dragPosition.x, top: dragPosition.y }}>
-              <div className="battle-card-art"><img src={draggedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{draggedCard.value}</span></div>
+              <div className="battle-card-art"><img src={draggedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{draggedCard.value}</span><span className="battle-card-badge battle-card-attack">⚔{draggedCard.attack}</span><span className="battle-card-badge battle-card-hp">♥{draggedCard.hp}</span></div>
             </div> : null;
           })()}
           {!battleInfo.game_started && <div className="battle-start-wait" role="status"><div className="battle-start-wait-icon">⚔</div><b>ОЖИДАНИЕ СОПЕРНИКА</b><span>{battleInfo.both_players_ready ? 'Синхронизируем начало матча…' : 'Поле боя загружено. Ждём подключения второго игрока…'}</span><i className="battle-start-wait-dots"><em /><em /><em /></i></div>}
