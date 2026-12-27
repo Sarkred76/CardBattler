@@ -913,3 +913,11 @@ h1, h2, p { margin-top: 0; }
 }
 /* Attack and health remain visible on the floating card during drag. */
 .battle-drag-ghost .battle-card-badge { display: grid; z-index: 3; }
+
+
+/* Hero frame scale: both anchored at upper-left */
+.battle-opponent-hero,
+.battle-player-hero {
+  transform: scale(0.666667);
+  transform-origin: top left;
+}
