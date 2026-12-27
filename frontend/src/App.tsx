@@ -392,7 +392,7 @@ export default function App() {
             <div className="battle-half opponent-half">
               <div className="battle-opponent-hero">
                 <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <img src={battleInfo.opponent.photo_url} alt="Аватар противника" draggable={false} /> : <span>♜</span>}</div>
-                <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(7, Math.min(12, 132 / Math.max(1, battleInfo.opponent.name.length)))}px` }}>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
+                <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(3, Math.min(12, 90 / Math.max(1, battleInfo.opponent.name.length)))}px` }}>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
               </div>
               <div className="opponent-hand-back" aria-label={`Карт в руке противника: ${battleInfo.opponent.hand_count}`}>
                 {Array.from({ length: 5 }, (_, index) => <div className="battle-card-back" key={index}><span>✦</span></div>)}
@@ -403,14 +403,14 @@ export default function App() {
             <div className="battle-half player-half">
               <div className="battle-player-hero">
                 <div className="battle-avatar-wrap">{battleInfo.player.photo_url ? <img src={battleInfo.player.photo_url} alt="Ваша аватарка" draggable={false} /> : <span>♜</span>}</div>
-                <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(7, Math.min(12, 132 / Math.max(1, battleInfo.player.name.length)))}px` }}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
+                <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(3, Math.min(12, 90 / Math.max(1, battleInfo.player.name.length)))}px` }}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>
               <div className="battle-hand-area">
                 <div className="battle-hand-label">ВАША РУКА <span>{battleInfo.hand.length} КАРТ</span></div>
                 <div className="battle-hand-cards">
                   {battleInfo.hand.map((card, index) => <article
                     className="battle-hand-card" key={card.id}
-                    style={{ zIndex: index + 1, transform: `translateX(${(index - (battleInfo.hand.length - 1) / 2) * 54}px) translateY(38px) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 9}deg)` } as CSSProperties}
+                    style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 54}px)) translateY(38px) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 9}deg)` } as CSSProperties}
                     onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }}
                     onPointerLeave={() => setPreviewCard(null)}
                     onPointerDown={(event) => { if (event.pointerType !== 'mouse') setPreviewCard(card); }}

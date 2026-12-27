@@ -542,3 +542,26 @@ h1, h2, p { margin-top: 0; }
   .battle-screen:fullscreen { position:fixed; inset:0; width:100vw; height:100vh; min-height:100vh; padding:16px 24px; background:#0d111a; }
   .battle-screen:fullscreen .battle-board { height:calc(100vh - 56px); }
 }
+
+
+/* Battle HUD refinement: truly centered fan and compact vertical hero panels. */
+.battle-hand-cards { left:0; right:0; margin-inline:auto; width:100%; }
+.battle-hand-card { left:50%; }
+.battle-opponent-hero, .battle-player-hero {
+  box-sizing:border-box; width:clamp(104px, 9vw, 124px); min-width:0; min-height:148px;
+  flex-direction:column; justify-content:center; align-items:center; gap:7px;
+  padding:8px 7px; text-align:center;
+}
+.battle-avatar-wrap { flex:0 0 auto; width:54px; height:54px; }
+.battle-hero-meta { width:100%; max-width:100%; min-width:0; flex:0 1 auto; align-items:center; gap:5px; }
+.battle-hero-meta > b { display:block; width:100%; max-width:100%; overflow:hidden; text-overflow:clip; white-space:nowrap; text-align:center; overflow-wrap:anywhere; }
+.battle-player-hero, .battle-resources { bottom:clamp(112px, 14vh, 148px); }
+@media (max-width:700px) {
+  .battle-opponent-hero, .battle-player-hero { width:clamp(96px, 28vw, 116px); min-height:132px; padding:7px 5px; gap:5px; }
+  .battle-avatar-wrap { width:46px; height:46px; }
+  .battle-player-hero, .battle-resources { bottom:clamp(104px, 15vh, 132px); }
+  .battle-resources { right:5px; }
+}
+@media (min-width:701px) {
+  .battle-player-hero, .battle-resources { bottom:clamp(120px, 15vh, 158px); }
+}
