@@ -66,6 +66,14 @@ const ABILITY_DICTIONARY = [
     description: 'Пока эта карта находится на поле боя, противник может атаковать только карты с этой способностью. Если Защитников несколько, противник сам выбирает любого из них. Герой и остальные карты защищены, пока не будут уничтожены все Защитники.',
     timing: 'Постоянный эффект: действует всё время, пока карта находится на поле боя.',
   },
+  {
+    type: 'on_play_draw',
+    name: 'Взять карту',
+    dictionaryName: '▶ При розыгрыше: возьмите карту',
+    icon: '▶',
+    description: 'Сразу после розыгрыша этой карты возьмите одну карту из своей колоды.',
+    timing: 'При розыгрыше: срабатывает один раз в момент выкладывания карты на поле боя.',
+  },
 ];
 
 function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>) {
@@ -784,7 +792,7 @@ export default function App() {
               <article className="ability-dictionary-item" key={ability.type}>
                 <div className="ability-dictionary-icon">{ability.icon}</div>
                 <div className="ability-dictionary-copy">
-                  <h2>{ability.name}</h2>
+                  <h2>{ability.dictionaryName || ability.name}</h2>
                   <p>{ability.description}</p>
                   <small>{ability.timing}</small>
                 </div>
