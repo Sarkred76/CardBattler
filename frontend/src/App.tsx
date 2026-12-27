@@ -41,6 +41,7 @@ type BattleInfo = {
   turn_seconds_remaining: number;
   game_started: boolean;
   both_players_ready: boolean;
+  last_burned_card?: (BattleCard & { event_id: number }) | null;
 };
 type AuthResponse = { ok: boolean; player: Player };
 type ScreenState =
@@ -112,6 +113,8 @@ export default function App() {
   const [turnSubmitting, setTurnSubmitting] = useState(false);
   const [turnSeconds, setTurnSeconds] = useState(60);
   const [drawnCardIds, setDrawnCardIds] = useState<number[]>([]);
+  const [burnedCard, setBurnedCard] = useState<BattleCard | null>(null);
+  const burnedEventRef = useRef<number | null>(null);
   const [chargesPulsing, setChargesPulsing] = useState(false);
   const previousBattleRef = useRef<BattleInfo | null>(null);
   const timeoutTriggeredRef = useRef(false);
@@ -412,6 +415,12 @@ export default function App() {
         setDrawnCardIds(added);
         window.setTimeout(() => setDrawnCardIds([]), 1150);
       }
+      const burn = battleInfo.last_burned_card;
+      if (burn?.event_id && burn.event_id !== burnedEventRef.current) {
+        burnedEventRef.current = burn.event_id;
+        setBurnedCard(burn);
+        window.setTimeout(() => setBurnedCard((current) => current?.id === burn.id ? null : current), 1750);
+      }
       if (battleInfo.charges > previous.charges || battleInfo.max_charges > previous.max_charges) {
         setChargesPulsing(true);
         window.setTimeout(() => setChargesPulsing(false), 1050);
@@ -572,7 +581,7 @@ export default function App() {
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
                 {battleInfo.opponent_played_cards.map((card) => <article className="battle-table-card" data-played-card="true" key={card.id}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{card.value}</span><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
               </div>
             </div>
@@ -584,7 +593,7 @@ export default function App() {
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
                 {battleInfo.played_cards.map((card) => <article className="battle-table-card" data-played-card="true" key={card.id}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{card.value}</span><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}
               </div>
@@ -629,6 +638,10 @@ export default function App() {
             </div> : null;
           })()}
           {!battleInfo.game_started && <div className="battle-start-wait" role="status"><div className="battle-start-wait-icon">⚔</div><b>ОЖИДАНИЕ СОПЕРНИКА</b><span>{battleInfo.both_players_ready ? 'Синхронизируем начало матча…' : 'Поле боя загружено. Ждём подключения второго игрока…'}</span><i className="battle-start-wait-dots"><em /><em /><em /></i></div>}
+          {burnedCard && <div className="battle-burn-animation" key={battleInfo.last_burned_card?.event_id || burnedCard.id} aria-hidden="true">
+            <div className="battle-burn-card"><div className="battle-card-art"><img src={burnedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{burnedCard.value}</span><span className="battle-card-badge battle-card-attack">⚔{burnedCard.attack}</span><span className="battle-card-badge battle-card-hp">♥{burnedCard.hp}</span></div></div>
+            <span className="battle-burn-label">СЖИГАНИЕ КАРТЫ</span>
+          </div>}
           {firstTurnNotice && <div role="status" style={{ position: 'absolute', top: '12%', left: '50%', transform: 'translateX(-50%)', zIndex: 30, padding: '10px 18px', borderRadius: 12, background: 'rgba(20, 24, 36, .94)', color: '#fff', fontWeight: 700, boxShadow: '0 6px 24px rgba(0,0,0,.35)', whiteSpace: 'nowrap' }}>{firstTurnNotice}</div>}
           <div className="battle-controls">
             <button type="button" className="battle-fullscreen-button" onClick={toggleBattleFullscreen}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>
