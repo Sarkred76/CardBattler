@@ -199,6 +199,7 @@ def read_card_catalogue() -> list[dict[str, Any]]:
             "media_source": str(card.get("media_source") or "url"),
             "image_url": str(card.get("image_url") or ""),
             "has_file": bool(card.get("file_id")),
+            "is_hero": bool(card.get("hero", False)),
             "stats_available": stats_valid,
             **(stats if stats_valid else {}),
         })
@@ -232,6 +233,9 @@ def get_collection(payload: CollectionRequest) -> dict[str, Any]:
         # Limited cards live exclusively in the dedicated Hero section.
         if card["rarity"].strip().lower() == "limited":
             continue
+        # Cards without complete, valid game characteristics stay out of Collection.
+        if not card.get("stats_available", False):
+            continue
         card["count"] = counts.get(card["id"], 0)
         # Media availability is independent from battle-stat availability:
         # show card artwork in the collection even when a card cannot be played.
@@ -250,7 +254,7 @@ def get_collection(payload: CollectionRequest) -> dict[str, Any]:
 
 @app.post("/api/hero")
 def get_hero_section(payload: CollectionRequest) -> dict[str, Any]:
-    """Return only Limited cards owned by this player and the current hero selection."""
+    """Return cards explicitly tagged hero and owned by this player."""
     user_id, profile = verify_miniapp_user(payload.init_data)
     counts = _owned_card_counts(profile)
     try:
@@ -264,7 +268,7 @@ def get_hero_section(payload: CollectionRequest) -> dict[str, Any]:
         auth_query = quote(payload.init_data, safe="")
         heroes = []
         for card in read_card_catalogue():
-            if card["rarity"].strip().lower() != "limited":
+            if not card.get("is_hero", False):
                 continue
             count = counts.get(card["id"], 0)
             if count <= 0:
@@ -295,8 +299,8 @@ def select_player_hero(payload: HeroSelectionRequest) -> dict[str, Any]:
     user_id, profile = verify_miniapp_user(payload.init_data)
     if payload.card_id is not None:
         card = next((item for item in read_card_catalogue() if item["id"] == payload.card_id), None)
-        if not card or card["rarity"].strip().lower() != "limited":
-            raise HTTPException(status_code=400, detail="Героем может быть только карта редкости Limited.")
+        if not card or not card.get("is_hero", False):
+            raise HTTPException(status_code=400, detail="Эта карта не отмечена тегом hero.")
         if _owned_card_counts(profile).get(payload.card_id, 0) <= 0:
             raise HTTPException(status_code=403, detail="Этой карты нет в вашей коллекции.")
     try:
@@ -344,9 +348,12 @@ def get_card_media(card_id: int, init_data: str = Query(..., min_length=1, max_l
         from psycopg import connect
 
         with connect(get_database_conninfo()) as conn:
-            row = conn.execute("SELECT data FROM cards WHERE id = %s", (card_id,)).fetchone()
+            row = conn.execute(
+                "SELECT data FROM cards WHERE id = %s OR data->>'id' = %s ORDER BY (id = %s) DESC LIMIT 1",
+                (card_id, str(card_id), card_id),
+            ).fetchone()
         if not row or not isinstance(row[0], dict):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Карточка не найдена.")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Карточка не найдена в таблице cards.")
         card = row[0]
         file_id = card.get("file_id") if card.get("media_source") == "file_id" else None
         if not file_id:
@@ -383,7 +390,7 @@ def get_card_media(card_id: int, init_data: str = Query(..., min_length=1, max_l
 
 def _load_original_card_image(card: dict[str, Any], card_id: int) -> bytes:
     """Fetch original image bytes from Telegram or the card's configured URL."""
-    if card.get("media_source") == "file_id" and card.get("has_file"):
+    if card.get("media_source") == "file_id" and card.get("file_id"):
         import json
 
         token = get_bot_token()
@@ -479,9 +486,12 @@ def get_card_thumbnail(
         from psycopg import connect
 
         with connect(get_database_conninfo()) as conn:
-            row = conn.execute("SELECT data FROM cards WHERE id = %s", (card_id,)).fetchone()
+            row = conn.execute(
+                "SELECT data FROM cards WHERE id = %s OR data->>'id' = %s ORDER BY (id = %s) DESC LIMIT 1",
+                (card_id, str(card_id), card_id),
+            ).fetchone()
         if not row or not isinstance(row[0], dict):
-            raise HTTPException(status_code=404, detail="Карточка не найдена.")
+            raise HTTPException(status_code=404, detail="Карточка не найдена в таблице cards.")
         card = row[0]
         cache_path = _thumbnail_cache_path(card_id, card)
         # Serialize cache misses within this worker. Re-check after acquiring the
@@ -691,7 +701,7 @@ def _hero_photo_url(conn, user_id: str, init_data: str, catalogue: dict[int, dic
         owned_ids = (owned_row[0].get("cards", []) if owned_row and isinstance(owned_row[0], dict) else [])
         card_id = int(row[0])
         card = catalogue.get(card_id) if card_id in {int(value) for value in owned_ids if str(value).isdigit()} else None
-        if card and str(card.get("rarity") or "").strip().lower() == "limited":
+        if card and bool(card.get("hero", False)):
             if card.get("media_source") == "file_id" and card.get("has_file"):
                 endpoint = "media" if str(card.get("media_type") or "").lower() in {"animation", "video"} else "thumbnail"
                 return f"/api/cards/{int(card['id'])}/{endpoint}?init_data={quote(init_data, safe='')}"
