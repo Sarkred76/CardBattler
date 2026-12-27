@@ -37,6 +37,8 @@ type BattleInfo = {
   is_first_player: boolean;
   turn_started_at: number;
   turn_seconds_remaining: number;
+  game_started: boolean;
+  both_players_ready: boolean;
 };
 type AuthResponse = { ok: boolean; player: Player };
 type ScreenState =
@@ -110,6 +112,7 @@ export default function App() {
   const timeoutTriggeredRef = useRef(false);
   const battleScreenRef = useRef<HTMLElement | null>(null);
   const preloadedBattleImagesRef = useRef('');
+  const readyLobbyRef = useRef('');
   const searchStartedAt = useRef<number | null>(null);
   const matchPollRef = useRef<number | null>(null);
 
@@ -367,7 +370,18 @@ export default function App() {
   }, [battleInfo]);
 
   useEffect(() => {
-    if (!battleInfo?.turn_started_at || view !== 'battle') return;
+    if (view !== 'battle' || !battleInfo?.lobby_id || readyLobbyRef.current === battleInfo.lobby_id) return;
+    readyLobbyRef.current = battleInfo.lobby_id;
+    void postMatchmaking('/api/matchmaking/ready').then((body) => {
+      if (body.battle) setBattleInfo(body.battle);
+    }).catch(() => {
+      // The regular battlefield status poll retries the connection state.
+      readyLobbyRef.current = '';
+    });
+  }, [view, battleInfo?.lobby_id, initData]);
+
+  useEffect(() => {
+    if (!battleInfo?.game_started || !battleInfo.turn_started_at || view !== 'battle') return;
     const update = () => {
       const remaining = Math.max(0, 60 - Math.floor(Date.now() / 1000 - battleInfo.turn_started_at));
       setTurnSeconds(remaining);
@@ -382,11 +396,11 @@ export default function App() {
   }, [battleInfo?.turn_started_at, view, turnSubmitting]);
 
   useEffect(() => {
-    if (!battleInfo?.lobby_id) return;
+    if (!battleInfo?.lobby_id || !battleInfo.game_started) return;
     setFirstTurnNotice(`${battleInfo.first_player_name} ходит первым!`);
     const timer = window.setTimeout(() => setFirstTurnNotice(''), 2800);
     return () => window.clearTimeout(timer);
-  }, [battleInfo?.lobby_id]);
+  }, [battleInfo?.lobby_id, battleInfo?.game_started]);
 
   useEffect(() => {
     if (!searchOpen || matchStatus !== 'matched' || !battleInfo) return;
@@ -407,6 +421,11 @@ export default function App() {
           setView('home'); setBattleInfo(null); setMatchStatus('idle');
         } else if (!stopped && body.status === 'matched' && body.battle) {
           setBattleInfo(body.battle);
+          if (!body.battle.game_started) {
+            void postMatchmaking('/api/matchmaking/ready').then((readyBody) => {
+              if (!stopped && readyBody.battle) setBattleInfo(readyBody.battle);
+            }).catch(() => { /* retry on the next status poll */ });
+          }
         }
       } catch { /* a temporary polling error must not close the battlefield */ }
     };
@@ -540,16 +559,17 @@ export default function App() {
               <div className="battle-resources"><div className={`battle-charges${chargesPulsing ? ' battle-charges-pulse' : ''}`}><span>⚡</span><b>{battleInfo.charges}/{battleInfo.max_charges}</b><small>ЗАРЯДЫ</small></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b><small>КОЛОДА</small></div></div>
             </div>
           </div>
+          {!battleInfo.game_started && <div className="battle-start-wait" role="status"><div className="battle-start-wait-icon">⚔</div><b>ОЖИДАНИЕ СОПЕРНИКА</b><span>{battleInfo.both_players_ready ? 'Синхронизируем начало матча…' : 'Поле боя загружено. Ждём подключения второго игрока…'}</span><i className="battle-start-wait-dots"><em /><em /><em /></i></div>}
           {firstTurnNotice && <div role="status" style={{ position: 'absolute', top: '12%', left: '50%', transform: 'translateX(-50%)', zIndex: 30, padding: '10px 18px', borderRadius: 12, background: 'rgba(20, 24, 36, .94)', color: '#fff', fontWeight: 700, boxShadow: '0 6px 24px rgba(0,0,0,.35)', whiteSpace: 'nowrap' }}>{firstTurnNotice}</div>}
           <div className="battle-controls">
             <button type="button" className="battle-fullscreen-button" onClick={toggleBattleFullscreen}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>
             <button type="button" className="match-primary-button" onClick={finishMatchTest}>Завершить тест</button>
           </div>
           <div className="battle-turn-controls">
-            <div className={`battle-turn-status${battleInfo.is_my_turn ? ' is-my-turn' : ''}`}>{battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</div>
-            <button type="button" className="battle-end-turn-button" onClick={() => void endBattleTurn()} disabled={!battleInfo.is_my_turn || turnSubmitting}>
+            <div className={`battle-turn-status${battleInfo.is_my_turn ? ' is-my-turn' : ''}`}>{!battleInfo.game_started ? 'ОЖИДАНИЕ СТАРТА' : battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</div>
+            <button type="button" className="battle-end-turn-button" onClick={() => void endBattleTurn()} disabled={!battleInfo.game_started || !battleInfo.is_my_turn || turnSubmitting}>
               <span>{turnSubmitting ? 'ПЕРЕДАЧА…' : 'ЗАКОНЧИТЬ ХОД'}</span>
-              <b className="battle-turn-timer" style={{ color: `hsl(${Math.max(0, turnSeconds >= 30 ? 55 + ((turnSeconds - 30) / 30) * 65 : ((turnSeconds - 10) / 20) * 55)}, 82%, 58%)` }}>{`0:${String(turnSeconds).padStart(2, '0')}`}</b>
+              <b className="battle-turn-timer" style={{ color: `hsl(${Math.max(0, turnSeconds >= 30 ? 55 + ((turnSeconds - 30) / 30) * 65 : ((turnSeconds - 10) / 20) * 55)}, 82%, 58%)` }}>{battleInfo.game_started ? `0:${String(turnSeconds).padStart(2, '0')}` : '—:—'}</b>
             </button>
           </div>
           {previewCard && <div className="battle-card-preview" role="dialog" aria-label={`Карта ${previewCard.title}`}>
