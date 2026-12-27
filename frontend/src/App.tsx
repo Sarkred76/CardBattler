@@ -43,6 +43,30 @@ const RARITY_ORDER = [
   'Legendary', 'Legendary Team-up', 'Highlight', 'Limited',
 ];
 
+// Warm the browser cache for the opening hand before the battlefield is shown.
+// A small concurrency limit avoids flooding the API/Telegram source on match start.
+function preloadBattleImages(urls: string[]) {
+  const uniqueUrls = Array.from(new Set(urls.filter(Boolean)));
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < uniqueUrls.length) {
+      const url = uniqueUrls[nextIndex++];
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const loaded = await new Promise<boolean>((resolve) => {
+          const image = new Image();
+          image.decoding = 'async';
+          image.onload = () => resolve(true);
+          image.onerror = () => resolve(false);
+          image.src = attempt === 0 ? url : `${url}${url.includes('?') ? '&' : '?'}image_retry=${attempt}`;
+        });
+        if (loaded) break;
+        if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
+      }
+    }
+  };
+  void Promise.all(Array.from({ length: Math.min(3, uniqueUrls.length) }, () => worker()));
+}
+
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>({ status: 'loading' });
   const [initData, setInitData] = useState('');
@@ -71,6 +95,7 @@ export default function App() {
   const [previewCard, setPreviewCard] = useState<BattleCard | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const battleScreenRef = useRef<HTMLElement | null>(null);
+  const preloadedBattleImagesRef = useRef('');
   const searchStartedAt = useRef<number | null>(null);
   const matchPollRef = useRef<number | null>(null);
 
@@ -288,6 +313,15 @@ export default function App() {
   }, [searchOpen, matchStatus, initData]);
 
   useEffect(() => {
+    if (!battleInfo?.hand?.length) return;
+    const urls = battleInfo.hand.slice(0, 5).map((card) => card.image_url).filter(Boolean);
+    const preloadKey = urls.join('|');
+    if (!preloadKey || preloadedBattleImagesRef.current === preloadKey) return;
+    preloadedBattleImagesRef.current = preloadKey;
+    preloadBattleImages(urls);
+  }, [battleInfo]);
+
+  useEffect(() => {
     if (!searchOpen || matchStatus !== 'matched' || !battleInfo) return;
     const timer = window.setTimeout(() => {
       setSearchOpen(false);
@@ -420,7 +454,17 @@ export default function App() {
                     aria-label={`Просмотр карты ${card.title}`}
                   >
                     <div className="battle-card-art">
-                      {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" draggable={false} /> : <div className="battle-card-placeholder">✦</div>}
+                      {card.image_url ? <img src={card.image_url} alt={card.title} loading="eager" decoding="async" fetchPriority="high" draggable={false} onError={(event) => {
+                        const image = event.currentTarget;
+                        const retries = Number(image.dataset.retryCount || '0');
+                        if (retries < 2) {
+                          image.dataset.retryCount = String(retries + 1);
+                          window.setTimeout(() => {
+                            const separator = image.src.includes('?') ? '&' : '?';
+                            image.src = `${image.src}${separator}image_retry=${retries + 1}`;
+                          }, 300 * (retries + 1));
+                        }
+                      }} /> : <div className="battle-card-placeholder">✦</div>}
                       <span className="battle-card-badge battle-card-cost">⚡{card.value}</span>
                     </div>
                   </article>)}
