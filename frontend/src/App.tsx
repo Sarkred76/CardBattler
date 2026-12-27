@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 type Player = {
   id: string;
@@ -68,6 +68,8 @@ export default function App() {
   const [searchSeconds, setSearchSeconds] = useState(0);
   const [matchError, setMatchError] = useState('');
   const [battleInfo, setBattleInfo] = useState<BattleInfo | null>(null);
+  const [previewCard, setPreviewCard] = useState<BattleCard | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const searchStartedAt = useRef<number | null>(null);
   const matchPollRef = useRef<number | null>(null);
 
@@ -311,6 +313,19 @@ export default function App() {
     return () => { stopped = true; window.clearInterval(timer); };
   }, [view, initData]);
 
+  useEffect(() => {
+    const updateFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', updateFullscreen);
+    return () => document.removeEventListener('fullscreenchange', updateFullscreen);
+  }, []);
+
+  const toggleBattleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch { /* Fullscreen can be blocked by browser or Telegram client policy. */ }
+  };
+
   return (
     <main className="app-shell">
       <div className="ambient ambient-one" />
@@ -366,7 +381,6 @@ export default function App() {
 
       {screen.status === 'ready' && view === 'battle' && battleInfo && (
         <section className="battle-screen" aria-label="Поле боя">
-          <div className="battle-topbar"><div><span className="battle-kicker">CARD ARENA · ТЕСТОВЫЙ БОЙ</span><b>ПОЛЕ БОЯ</b></div><span className="battle-lobby-id">#{battleInfo.lobby_id.slice(0, 8)}</span></div>
           <div className="battle-board">
             <div className="battle-half opponent-half">
               <div className="battle-opponent-hero">
@@ -387,21 +401,40 @@ export default function App() {
               <div className="battle-hand-area">
                 <div className="battle-hand-label">ВАША РУКА <span>{battleInfo.hand.length} КАРТ</span></div>
                 <div className="battle-hand-cards">
-                  {battleInfo.hand.map((card) => <article className="battle-hand-card" key={card.id}>
+                  {battleInfo.hand.map((card, index) => <article
+                    className="battle-hand-card" key={card.id}
+                    style={{ zIndex: index + 1, transform: `translateX(${(index - (battleInfo.hand.length - 1) / 2) * 54}px) translateY(38px) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 9}deg)` } as CSSProperties}
+                    onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }}
+                    onPointerLeave={() => setPreviewCard(null)}
+                    onPointerDown={(event) => { if (event.pointerType !== 'mouse') setPreviewCard(card); }}
+                    onPointerUp={() => setPreviewCard(null)}
+                    onPointerCancel={() => setPreviewCard(null)}
+                    onContextMenu={(event) => event.preventDefault()}
+                    aria-label={`Просмотр карты ${card.title}`}
+                  >
                     <div className="battle-card-art">
                       {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" /> : <div className="battle-card-placeholder">✦</div>}
                       <span className="battle-card-badge battle-card-cost">⚡{card.value}</span>
-                      <span className="battle-card-badge battle-card-attack">⚔{card.attack}</span>
-                      <span className="battle-card-badge battle-card-hp">♥{card.hp}</span>
                     </div>
-                    <b title={card.title}>{card.title}</b>
                   </article>)}
                 </div>
               </div>
               <div className="battle-resources"><div className="battle-charges"><span>⚡</span><b>{battleInfo.charges}</b><small>ЗАРЯДЫ</small></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b><small>КОЛОДА</small></div></div>
             </div>
           </div>
-          <div className="battle-footer"><span>ТЕСТОВОЕ ПОЛЕ · МЕХАНИКА БОЯ ЕЩЁ НЕ АКТИВНА</span><button type="button" className="match-primary-button" onClick={finishMatchTest}>Завершить тест</button></div>
+          <div className="battle-controls">
+            <button type="button" className="battle-fullscreen-button" onClick={toggleBattleFullscreen}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>
+            <button type="button" className="match-primary-button" onClick={finishMatchTest}>Завершить тест</button>
+          </div>
+          {previewCard && <div className="battle-card-preview" role="dialog" aria-label={`Карта ${previewCard.title}`}>
+            <div className="battle-preview-art">
+              {previewCard.image_url ? <img src={previewCard.image_url} alt={previewCard.title} /> : <div className="battle-card-placeholder">✦</div>}
+              <span className="battle-card-badge battle-card-cost">⚡{previewCard.value}</span>
+              <span className="battle-card-badge battle-card-attack">⚔{previewCard.attack}</span>
+              <span className="battle-card-badge battle-card-hp">♥{previewCard.hp}</span>
+            </div>
+            <b>{previewCard.title}</b>
+          </div>}
         </section>
       )}
 
