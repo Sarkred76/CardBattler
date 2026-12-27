@@ -33,6 +33,11 @@ class CollectionRequest(BaseModel):
     init_data: str = Field(min_length=1, max_length=16_384)
 
 
+class HeroSelectionRequest(BaseModel):
+    init_data: str = Field(min_length=1, max_length=16_384)
+    card_id: int | None = None
+
+
 def get_bot_token() -> str:
     token = os.getenv("BOT_TOKEN", "").strip()
     if not token:
@@ -209,7 +214,24 @@ def get_collection(payload: CollectionRequest) -> dict[str, Any]:
     saved_deck = _saved_deck_ids(user_id)
 
     cards = read_card_catalogue()
+    limited_ids = {card["id"] for card in cards if card["rarity"].strip().lower() == "limited"}
+    cleaned_deck = [card_id for card_id in saved_deck if card_id not in limited_ids]
+    if cleaned_deck != saved_deck:
+        try:
+            from psycopg import connect
+            with connect(get_database_conninfo()) as conn:
+                conn.execute(
+                    "UPDATE miniapp_decks SET card_ids=%s::jsonb, updated_at=%s WHERE user_id=%s",
+                    (json.dumps(cleaned_deck), time.time(), user_id),
+                )
+            saved_deck = cleaned_deck
+        except Exception as exc:
+            print(f"Limited cards deck cleanup failed: {type(exc).__name__}: {exc}", flush=True)
+            raise HTTPException(status_code=503, detail="Не удалось обновить сохранённую колоду.") from exc
     for card in cards:
+        # Limited cards live exclusively in the dedicated Hero section.
+        if card["rarity"].strip().lower() == "limited":
+            continue
         card["count"] = counts.get(card["id"], 0)
         # Highlight cards are intentionally not rendered until their game media
         # format is supported. Do not request or transfer their original files.
@@ -226,7 +248,96 @@ def get_collection(payload: CollectionRequest) -> dict[str, Any]:
                 card["image_url"] = f"/api/cards/{card['id']}/thumbnail?init_data={auth_query}"
         card.pop("has_file", None)
         card.pop("media_source", None)
+    cards = [card for card in cards if card["rarity"].strip().lower() != "limited"]
     return {"ok": True, "player_id": user_id, "cards": cards, "deck_ids": saved_deck}
+
+
+@app.post("/api/hero")
+def get_hero_section(payload: CollectionRequest) -> dict[str, Any]:
+    """Return only Limited cards owned by this player and the current hero selection."""
+    user_id, profile = verify_miniapp_user(payload.init_data)
+    counts = _owned_card_counts(profile)
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            row = conn.execute(
+                "SELECT card_id FROM miniapp_player_heroes WHERE user_id=%s", (user_id,)
+            ).fetchone()
+        selected_id = int(row[0]) if row and row[0] is not None else None
+        auth_query = quote(payload.init_data, safe="")
+        heroes = []
+        for card in read_card_catalogue():
+            if card["rarity"].strip().lower() != "limited":
+                continue
+            count = counts.get(card["id"], 0)
+            if count <= 0:
+                continue
+            card["count"] = count
+            card["unavailable"] = not bool(card.get("stats_available"))
+            if card.get("media_source") == "file_id" and card.get("has_file"):
+                endpoint = "media" if card["media_type"].lower() in {"animation", "video"} else "thumbnail"
+                card["image_url"] = f"/api/cards/{card['id']}/{endpoint}?init_data={auth_query}"
+            elif not card.get("image_url"):
+                card["unavailable"] = True
+            card.pop("has_file", None)
+            card.pop("media_source", None)
+            heroes.append(card)
+        if selected_id not in {card["id"] for card in heroes}:
+            selected_id = None
+        return {"ok": True, "cards": heroes, "selected_hero_id": selected_id,
+                "default_avatar_url": "/api/hero/default-avatar"}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Hero section read failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось загрузить раздел «Герой».") from exc
+
+
+@app.post("/api/hero/select")
+def select_player_hero(payload: HeroSelectionRequest) -> dict[str, Any]:
+    user_id, profile = verify_miniapp_user(payload.init_data)
+    if payload.card_id is not None:
+        card = next((item for item in read_card_catalogue() if item["id"] == payload.card_id), None)
+        if not card or card["rarity"].strip().lower() != "limited":
+            raise HTTPException(status_code=400, detail="Героем может быть только карта редкости Limited.")
+        if _owned_card_counts(profile).get(payload.card_id, 0) <= 0:
+            raise HTTPException(status_code=403, detail="Этой карты нет в вашей коллекции.")
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            if payload.card_id is None:
+                conn.execute("DELETE FROM miniapp_player_heroes WHERE user_id=%s", (user_id,))
+            else:
+                conn.execute(
+                    "INSERT INTO miniapp_player_heroes(user_id, card_id, updated_at) VALUES (%s, %s, %s) "
+                    "ON CONFLICT(user_id) DO UPDATE SET card_id=EXCLUDED.card_id, updated_at=EXCLUDED.updated_at",
+                    (user_id, payload.card_id, time.time()),
+                )
+        return {"ok": True, "selected_hero_id": payload.card_id,
+                "message": "Выбор героя обновлён." if payload.card_id is not None else "Установлен базовый герой."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Hero selection save failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось сохранить выбранного героя.") from exc
+
+
+@app.get("/api/hero/default-avatar")
+def get_default_hero_avatar() -> Response:
+    """Serve the shared system avatar, seeded and stored in PostgreSQL."""
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            row = conn.execute("SELECT image_bytes FROM miniapp_default_hero WHERE id=1").fetchone()
+        if not row or not row[0]:
+            raise RuntimeError("Базовая аватарка не найдена в БД")
+        return Response(bytes(row[0]), media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+    except Exception as exc:
+        print(f"Default hero avatar read failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось загрузить базовую аватарку.") from exc
 
 
 @app.get("/api/cards/{card_id}/media")
@@ -276,7 +387,7 @@ def get_card_media(card_id: int, init_data: str = Query(..., min_length=1, max_l
 
 def _load_original_card_image(card: dict[str, Any], card_id: int) -> bytes:
     """Fetch original image bytes from Telegram or the card's configured URL."""
-    if card.get("media_source") == "file_id" and card.get("file_id"):
+    if card.get("media_source") == "file_id" and card.get("has_file"):
         import json
 
         token = get_bot_token()
@@ -434,6 +545,25 @@ def _ensure_matchmaking_schema(conn) -> None:
         if _MATCH_SCHEMA_READY:
             return
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS miniapp_player_heroes (
+                user_id TEXT PRIMARY KEY,
+                card_id BIGINT NOT NULL,
+                updated_at DOUBLE PRECISION NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS miniapp_default_hero (
+                id SMALLINT PRIMARY KEY CHECK (id = 1),
+                image_bytes BYTEA NOT NULL,
+                mime_type TEXT NOT NULL DEFAULT 'image/svg+xml'
+            )
+        """)
+        default_hero_svg = b'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><radialGradient id="bg"><stop stop-color="#39465d"/><stop offset="1" stop-color="#101722"/></radialGradient><linearGradient id="gold" x2="0" y2="1"><stop stop-color="#f5dda4"/><stop offset="1" stop-color="#9c7139"/></linearGradient><linearGradient id="steel" x2="1" y2="1"><stop stop-color="#f0eee7"/><stop offset=".48" stop-color="#8d9bab"/><stop offset="1" stop-color="#354454"/></linearGradient></defs><circle cx="256" cy="256" r="245" fill="url(#bg)"/><circle cx="256" cy="256" r="224" fill="none" stroke="url(#gold)" stroke-width="9"/><circle cx="256" cy="256" r="207" fill="none" stroke="#d7b875" stroke-opacity=".28" stroke-width="2"/><path d="M256 70l18 33 37-8-7 38 34 18-34 18 7 38-37-8-18 33-18-33-37 8 7-38-34-18 34-18-7-38 37 8z" fill="#d7b875" opacity=".14"/><path d="M155 205l28-62 73-36 73 36 28 62-18 133-83 83-83-83z" fill="url(#steel)" stroke="url(#gold)" stroke-width="10" stroke-linejoin="round"/><path d="M183 203l25-48 48-25 48 25 25 48-26 20-47-17-47 17z" fill="#263344" stroke="#d7b875" stroke-width="5"/><path d="M180 227l76 30 76-30-13 100-63 63-63-63z" fill="#182536" stroke="#a9b5c2" stroke-width="6"/><path d="M256 257v123M205 274l51 24 51-24" fill="none" stroke="#d7b875" stroke-width="8" stroke-linecap="round"/><path d="M256 80l10 19-10 19-10-19zM94 256l19-10 19 10-19 10zM399 256l19-10 19 10-19 10z" fill="#f1d89c"/><path d="M140 390l-25 25m282-25l25 25" stroke="#d7b875" stroke-width="5" stroke-linecap="round" opacity=".6"/></svg>'''
+        conn.execute(
+            "INSERT INTO miniapp_default_hero(id, image_bytes, mime_type) VALUES (1, %s, 'image/svg+xml') ON CONFLICT(id) DO NOTHING",
+            (default_hero_svg,),
+        )
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS miniapp_presence (
                 user_id TEXT PRIMARY KEY,
                 display_name TEXT NOT NULL,
@@ -561,6 +691,22 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
     )
 
 
+def _hero_photo_url(conn, user_id: str, init_data: str, catalogue: dict[int, dict[str, Any]]) -> str:
+    row = conn.execute("SELECT card_id FROM miniapp_player_heroes WHERE user_id=%s", (user_id,)).fetchone()
+    if row and row[0] is not None:
+        owned_row = conn.execute("SELECT data FROM users WHERE id=%s", (str(user_id),)).fetchone()
+        owned_ids = (owned_row[0].get("cards", []) if owned_row and isinstance(owned_row[0], dict) else [])
+        card_id = int(row[0])
+        card = catalogue.get(card_id) if card_id in {int(value) for value in owned_ids if str(value).isdigit()} else None
+        if card and str(card.get("rarity") or "").strip().lower() == "limited":
+            if card.get("media_source") == "file_id" and card.get("has_file"):
+                endpoint = "media" if str(card.get("media_type") or "").lower() in {"animation", "video"} else "thumbnail"
+                return f"/api/cards/{int(card['id'])}/{endpoint}?init_data={quote(init_data, safe='')}"
+            if card.get("image_url"):
+                return str(card["image_url"])
+    return "/heroes/dc-pd-officer.png"
+
+
 def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any]) -> dict[str, Any]:
     """Build the authoritative battlefield snapshot for the current player."""
     lobby = conn.execute(
@@ -660,8 +806,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
     first_name = p1_name if first_player_id == p1_id else p2_name
     return {
         "lobby_id": lobby_id,
-        "player": {"name": _display_player_name(profile), "photo_url": _telegram_photo_url(init_data, profile), "health": int(p1_hero_health if is_first else p2_hero_health)},
-        "opponent": {"name": opponent_name, "photo_url": opponent_photo or "", "health": int(p2_hero_health if is_first else p1_hero_health), "hand_count": len(opponent_hand or [])},
+        "player": {"name": _display_player_name(profile), "photo_url": _hero_photo_url(conn, user_id, init_data, catalogue), "health": int(p1_hero_health if is_first else p2_hero_health)},
+        "opponent": {"name": opponent_name, "photo_url": _hero_photo_url(conn, p2_id if is_first else p1_id, init_data, catalogue), "health": int(p2_hero_health if is_first else p1_hero_health), "hand_count": len(opponent_hand or [])},
         "hand": hand, "played_cards": own_played, "opponent_played_cards": opponent_played,
         "last_burned_card": last_burn_payload,
         "last_attack": attack_payload,
@@ -835,7 +981,7 @@ def _validate_deck(user_id: str, profile: dict[str, Any], card_ids: list[int]) -
             missing.append(f"Карточка #{card_id}")
             continue
         # Deck rule: exactly one copy of any card at most, regardless of owned quantity.
-        if selected_count > 1 or selected_count > owned_counts.get(card_id, 0) or not card.get("stats_available") or card["rarity"].strip().lower() == "highlight":
+        if selected_count > 1 or selected_count > owned_counts.get(card_id, 0) or not card.get("stats_available") or card["rarity"].strip().lower() in {"highlight", "limited"}:
             missing.append(card["title"])
     return missing
 
