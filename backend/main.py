@@ -200,6 +200,8 @@ def read_card_catalogue() -> list[dict[str, Any]]:
             "image_url": str(card.get("image_url") or ""),
             "has_file": bool(card.get("file_id")),
             "is_hero": bool(card.get("hero", False)),
+            # Extensible declarative effects. Unknown effect types are preserved for future handlers.
+            "effects": card.get("effects", []) if isinstance(card.get("effects", []), list) else [],
             "stats_available": stats_valid,
             **(stats if stats_valid else {}),
         })
@@ -631,8 +633,8 @@ def _ensure_matchmaking_schema(conn) -> None:
         for column, definition in [
             ("player1_units", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
             ("player2_units", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
-            ("player1_hero_health", "INTEGER NOT NULL DEFAULT 30"),
-            ("player2_hero_health", "INTEGER NOT NULL DEFAULT 30"),
+            ("player1_hero_health", "INTEGER NOT NULL DEFAULT 15"),
+            ("player2_hero_health", "INTEGER NOT NULL DEFAULT 15"),
             ("winner_id", "TEXT"),
             ("last_attack", "JSONB"),
         ]:
@@ -688,7 +690,7 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
         "player1_turns=CASE WHEN %s=player1_id THEN 1 ELSE 0 END, "
         "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END, turn_started_at=NULL, "
         "player1_ready=FALSE, player2_ready=FALSE, game_started_at=NULL, player1_played='[]'::jsonb, player2_played='[]'::jsonb, "
-        "player1_last_burn=NULL, player2_last_burn=NULL, player1_units='[]'::jsonb, player2_units='[]'::jsonb, player1_hero_health=30, player2_hero_health=30, winner_id=NULL, last_attack=NULL WHERE lobby_id=%s",
+        "player1_last_burn=NULL, player2_last_burn=NULL, player1_units='[]'::jsonb, player2_units='[]'::jsonb, player1_hero_health=15, player2_hero_health=15, winner_id=NULL, last_attack=NULL WHERE lobby_id=%s",
         (first_player_id, first_player_id, json.dumps(decks[0]), json.dumps(decks[1]),
          json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id, lobby_id),
     )
@@ -708,6 +710,29 @@ def _hero_photo_url(conn, user_id: str, init_data: str, catalogue: dict[int, dic
             if card.get("image_url"):
                 return str(card["image_url"])
     return "/heroes/dc-pd-officer.png"
+
+
+def _card_has_effect(card: dict[str, Any] | None, effect_type: str) -> bool:
+    """Check whether a card has an enabled declarative battlefield effect."""
+    if not card:
+        return False
+    effects = card.get("effects", [])
+    if not isinstance(effects, list):
+        return False
+    return any(
+        isinstance(effect, dict)
+        and str(effect.get("type", "")).strip().lower() == effect_type
+        and effect.get("enabled", True) is not False
+        for effect in effects
+    )
+
+
+def _unit_has_effect(unit: dict[str, Any], catalogue: dict[int, dict[str, Any]], effect_type: str) -> bool:
+    try:
+        card = catalogue.get(int(unit.get("card_id", 0)))
+    except (TypeError, ValueError):
+        card = None
+    return _card_has_effect(card, effect_type)
 
 
 def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any]) -> dict[str, Any]:
@@ -766,6 +791,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
                 "id": int(card_id), "title": card["title"], "rarity": card["rarity"],
                 "image_url": f"/api/cards/{card_id}/{endpoint}?init_data={auth_query}",
                 "value": card.get("value", 0), "attack": card.get("attack", 0), "hp": card.get("hp", 0),
+                "effects": card.get("effects", []),
+                "has_defender": _card_has_effect(card, "defender"),
             })
         return result
     own_units = p1_units if is_first else p2_units
@@ -1237,6 +1264,14 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
             if int(attacker.get("attacked_turn", -1)) == turn_no:
                 raise HTTPException(status_code=409, detail="Эта карта уже атаковала в текущий ход.")
             catalogue = {item["id"]: item for item in read_card_catalogue()}
+            # Defender is a continuous battlefield rule: while any enemy defender survives,
+            # attacks may target only one of those defender units.
+            defending_units = [unit for unit in enemy if _unit_has_effect(unit, catalogue, "defender")]
+            if defending_units:
+                if payload.target_type != "card" or payload.target_card_id is None:
+                    raise HTTPException(status_code=409, detail="Сначала необходимо победить все карты с ability «Защитник».")
+                if not any(int(unit.get("card_id", 0)) == int(payload.target_card_id) for unit in defending_units):
+                    raise HTTPException(status_code=409, detail="Пока на поле есть «Защитник», атаковать можно только карты с этой способностью.")
             attack_value = max(0, int(catalogue.get(payload.attacker_card_id, {}).get("attack") or 0))
             attacker["attacked_turn"] = turn_no
             winner_id = None
