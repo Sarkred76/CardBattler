@@ -744,7 +744,7 @@ export default function App() {
             <button className="back-button" onClick={() => setView('home')} type="button">← В меню</button>
             <p className="eyebrow">АРХИВ ГЕРОЕВ</p>
             <h1>Мой герой</h1>
-            <p className="collection-subtitle">Выберите базового героя или одну из своих карт <b>Limited</b> — выбранный герой появится в бою.</p>
+            <p className="collection-subtitle">Выберите базового героя или одну из своих карт с тегом <b>hero</b> — выбранный герой появится в бою.</p>
           </div>
           {heroLoading && <div className="collection-message">Загружаем доступных героев…</div>}
           {heroError && <div className="collection-message collection-error">{heroError}<button type="button" onClick={() => void openHero()}>Повторить</button></div>}
@@ -765,14 +765,14 @@ export default function App() {
                 <button className="hero-choose-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)}>{selectedHeroId === null ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героем'}</button>
               </article>
             </div>
-            {heroCards.length === 0 ? <div className="empty-collection">У вас пока нет карт Limited. Полученные карты этой редкости появятся здесь.</div> : <div className="cards-grid hero-cards-grid">
+            {heroCards.length === 0 ? <div className="empty-collection">У вас пока нет карт с тегом hero. Отметьте карточку этим тегом через /edit_card в боте, чтобы она появилась здесь.</div> : <div className="cards-grid hero-cards-grid">
               {heroPageCards.map((card) => <article className={`collection-card-item owned hero-card-item${selectedHeroId === card.id ? ' hero-card-selected' : ''}`} key={card.id}>
                 <button className="card-artwork card-artwork-button" type="button" disabled={!card.image_url} onClick={() => void chooseHero(card.id)} aria-label={`Выбрать ${card.title} героем`}>
                   {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" decoding="async" /> : <span className="card-unavailable">Недоступно</span>}
                   <span className="card-id">#{card.id}</span>
                 </button>
                 <div className="card-title" title={card.title}>{card.title}</div>
-                <div className="card-rarity">LIMITED</div>
+                <div className="card-rarity">HERO</div>
                 <div className="card-quantity">У вас: <b>{card.count} шт.</b></div>
                 <button className="hero-choose-button" type="button" disabled={heroSaving || !card.image_url || selectedHeroId === card.id} onClick={() => void chooseHero(card.id)}>{selectedHeroId === card.id ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героем'}</button>
               </article>)}
