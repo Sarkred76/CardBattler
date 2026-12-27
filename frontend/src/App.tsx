@@ -20,6 +20,7 @@ type Card = {
   hp?: number;
   stats_available?: boolean;
   unavailable?: boolean;
+  effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>;
 };
 
 type BattleCard = { id: number; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; effects?: Array<{ type?: string; [key: string]: unknown }>; has_defender?: boolean };
@@ -56,6 +57,29 @@ const RARITY_ORDER = [
   'Legendary', 'Legendary Team-up', 'Highlight', 'Limited',
 ];
 
+// Keep this list in sync with the effect handlers implemented by the backend.
+const ABILITY_DICTIONARY = [
+  {
+    type: 'defender',
+    name: 'Защитник',
+    icon: '🛡',
+    description: 'Пока эта карта находится на поле боя, противник может атаковать только карты с этой способностью. Если Защитников несколько, противник сам выбирает любого из них. Герой и остальные карты защищены, пока не будут уничтожены все Защитники.',
+    timing: 'Постоянный эффект: действует всё время, пока карта находится на поле боя.',
+  },
+];
+
+function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>) {
+  if (!Array.isArray(effects)) return [];
+  return effects
+    .filter((effect) => effect && effect.enabled !== false && typeof effect.type === 'string')
+    .map((effect) => {
+      const definition = ABILITY_DICTIONARY.find((item) => item.type === String(effect.type).toLowerCase());
+      return definition ? { name: definition.name, icon: definition.icon, description: definition.description }
+        : effect.description ? { name: String(effect.type), icon: '✦', description: effect.description } : null;
+    })
+    .filter((item): item is { name: string; icon: string; description: string } => item !== null);
+}
+
 // Warm the browser cache for the opening hand before the battlefield is shown.
 // A small concurrency limit avoids flooding the API/Telegram source on match start.
 function preloadBattleImages(urls: string[]) {
@@ -83,7 +107,7 @@ function preloadBattleImages(urls: string[]) {
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>({ status: 'loading' });
   const [initData, setInitData] = useState('');
-  const [view, setView] = useState<'home' | 'collection' | 'hero' | 'battle'>('home');
+  const [view, setView] = useState<'home' | 'collection' | 'hero' | 'dictionary' | 'battle'>('home');
   const [cards, setCards] = useState<Card[]>([]);
   const [heroCards, setHeroCards] = useState<Card[]>([]);
   const [selectedHeroId, setSelectedHeroId] = useState<number | null>(null);
@@ -738,10 +762,36 @@ export default function App() {
               <button className="menu-card hero-menu-card active-menu-card" type="button" onClick={() => void openHero()}>
                 <span className="menu-icon hero-menu-icon">♜</span><span className="menu-card-copy"><span className="menu-card-title">Герой</span><span className="menu-card-description">Выбери аватар для поля боя</span></span><span className="menu-arrow">↗</span>
               </button>
+              <button className="menu-card dictionary-menu-card active-menu-card" type="button" onClick={() => setView('dictionary')}>
+                <span className="menu-icon dictionary-menu-icon">📖</span><span className="menu-card-copy"><span className="menu-card-title">Словарь</span><span className="menu-card-description">Все способности и их правила</span></span><span className="menu-arrow">↗</span>
+              </button>
             </div>
           </section>
           <footer className="footer"><span>ТВОЯ КОЛЛЕКЦИЯ · ТВОЯ ИСТОРИЯ</span><span className="footer-divider" /><span>ПРОЕКТ В РАЗРАБОТКЕ</span></footer>
         </>
+      )}
+
+      {screen.status === 'ready' && view === 'dictionary' && (
+        <section className="collection-screen dictionary-screen">
+          <div className="collection-heading">
+            <button className="back-button" onClick={() => setView('home')} type="button">← В меню</button>
+            <p className="eyebrow">СПРАВОЧНИК АРЕНЫ</p>
+            <h1>Словарь способностей</h1>
+            <p className="collection-subtitle">Здесь собраны все способности, которые сейчас реализованы в игре.</p>
+          </div>
+          <div className="ability-dictionary-list">
+            {ABILITY_DICTIONARY.map((ability) => (
+              <article className="ability-dictionary-item" key={ability.type}>
+                <div className="ability-dictionary-icon">{ability.icon}</div>
+                <div className="ability-dictionary-copy">
+                  <h2>{ability.name}</h2>
+                  <p>{ability.description}</p>
+                  <small>{ability.timing}</small>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
       )}
 
       {screen.status === 'ready' && view === 'hero' && (
@@ -939,6 +989,16 @@ export default function App() {
                   <div className="cards-grid">
                     {pageCards.map((card) => (
                       <article className={`collection-card-item ${card.count === 0 ? 'not-owned' : 'owned'} ${card.stats_available && !card.unavailable ? 'card-expandable' : ''}`} key={card.id}>
+                        {getCardAbilityDescriptions(card.effects).length > 0 && (
+                          <div className="card-ability-tooltip" role="tooltip">
+                            {getCardAbilityDescriptions(card.effects).map((ability) => (
+                              <div className="card-ability-tooltip-entry" key={`${card.id}-${ability.name}`}>
+                                <b>{ability.icon} {ability.name}</b>
+                                <span>{ability.description}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         <button
                           className="card-artwork card-artwork-button"
                           type="button"
