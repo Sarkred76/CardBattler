@@ -654,8 +654,14 @@ export default function App() {
       )}
 
       {screen.status === 'ready' && view === 'battle' && battleInfo && (
-        <section ref={battleScreenRef} className="battle-screen">
-
+        <section
+          ref={battleScreenRef}
+          className="battle-screen"
+          style={{ position: 'relative' }}
+          aria-label="Поле боя"
+          onContextMenu={(event) => event.preventDefault()}
+          onDragStart={(event) => event.preventDefault()}
+        >
           {matchError && (
             <div
               role="alert"
@@ -677,7 +683,8 @@ export default function App() {
             >
               {matchError}
             </div>
-          )} style={{ position: 'relative' }} aria-label="Поле боя" onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
+          )}
+
           <div className="battle-board">
             <div className="battle-half opponent-half">
               <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
