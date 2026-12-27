@@ -328,12 +328,36 @@ def _load_original_card_image_with_retries(
     raise RuntimeError(f"Не удалось загрузить изображение карточки {card_id} после {max_attempts} попыток")
 
 
+_THUMBNAIL_LOCKS: dict[str, threading.Lock] = {}
+_THUMBNAIL_LOCKS_GUARD = threading.Lock()
+
+
 def _thumbnail_cache_path(card_id: int, card: dict[str, Any]) -> Path:
     source_key = str(card.get("file_id") or card.get("image_url") or card_id)
     digest = hashlib.sha256(f"{card_id}:{source_key}".encode("utf-8")).hexdigest()
-    cache_dir = Path(os.getenv("THUMBNAIL_CACHE_DIR", "/tmp/card_battler_thumbnails"))
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    return cache_dir / f"{digest}.webp"
+
+    # Prefer a persistent application data directory. Deployments with a mounted
+    # persistent volume should set THUMBNAIL_CACHE_DIR to that mount explicitly.
+    configured_dir = os.getenv("THUMBNAIL_CACHE_DIR", "").strip()
+    candidates = [Path(configured_dir)] if configured_dir else [Path("/app/data/card_battler_thumbnails"), Path("/tmp/card_battler_thumbnails")]
+    last_error: Exception | None = None
+    for cache_dir in candidates:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            return cache_dir / f"{digest}.webp"
+        except OSError as exc:
+            last_error = exc
+    raise RuntimeError(f"Не удалось создать каталог кэша миниатюр: {last_error}")
+
+
+def _thumbnail_lock(cache_path: Path) -> threading.Lock:
+    key = str(cache_path)
+    with _THUMBNAIL_LOCKS_GUARD:
+        lock = _THUMBNAIL_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _THUMBNAIL_LOCKS[key] = lock
+        return lock
 
 
 @app.get("/api/cards/{card_id}/thumbnail")
@@ -354,20 +378,30 @@ def get_card_thumbnail(
             raise HTTPException(status_code=404, detail="Карточки Highlight пока недоступны.")
 
         cache_path = _thumbnail_cache_path(card_id, card)
-        if cache_path.is_file():
-            image_bytes = cache_path.read_bytes()
-        else:
-            original = _load_original_card_image_with_retries(card, card_id, max_attempts=5)
-            with Image.open(BytesIO(original)) as image:
-                image.thumbnail((320, 448), Image.Resampling.LANCZOS)
-                if image.mode not in ("RGB", "RGBA"):
-                    image = image.convert("RGBA" if "transparency" in image.info else "RGB")
-                output = BytesIO()
-                image.save(output, format="WEBP", quality=78, method=5)
-                image_bytes = output.getvalue()
-            temporary_path = cache_path.with_suffix(".tmp")
-            temporary_path.write_bytes(image_bytes)
-            temporary_path.replace(cache_path)
+        # Serialize cache misses within this worker. Re-check after acquiring the
+        # lock because another request may have finished generating the thumbnail.
+        with _thumbnail_lock(cache_path):
+            if cache_path.is_file() and cache_path.stat().st_size > 0:
+                image_bytes = cache_path.read_bytes()
+            else:
+                original = _load_original_card_image_with_retries(card, card_id, max_attempts=5)
+                with Image.open(BytesIO(original)) as image:
+                    image.thumbnail((320, 448), Image.Resampling.LANCZOS)
+                    if image.mode not in ("RGB", "RGBA"):
+                        image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+                    output = BytesIO()
+                    image.save(output, format="WEBP", quality=78, method=4)
+                    image_bytes = output.getvalue()
+                # A unique temp file prevents collisions between workers/processes.
+                temporary_path = cache_path.with_name(f"{cache_path.stem}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex}.tmp")
+                try:
+                    temporary_path.write_bytes(image_bytes)
+                    temporary_path.replace(cache_path)
+                finally:
+                    try:
+                        temporary_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
         return Response(
             image_bytes,
