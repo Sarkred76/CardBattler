@@ -309,6 +309,7 @@ export default function App() {
   const submitAttack = async (target: { type: 'card' | 'hero'; id?: number }) => {
     if (!battleInfo || attackingCardId === null || attackAnimating) return;
     setAttackAnimating(true);
+    setMatchError('');
     try {
       const body = await postMatchmaking('/api/matchmaking/attack', {
         attacker_card_id: attackingCardId,
@@ -653,7 +654,30 @@ export default function App() {
       )}
 
       {screen.status === 'ready' && view === 'battle' && battleInfo && (
-        <section ref={battleScreenRef} className="battle-screen" style={{ position: 'relative' }} aria-label="Поле боя" onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
+        <section ref={battleScreenRef} className="battle-screen">
+
+          {matchError && (
+            <div
+              role="alert"
+              style={{
+                position: 'absolute',
+                top: '55px',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 1000,
+                background: '#8b2020',
+                color: '#fff',
+                padding: '10px 16px',
+                borderRadius: '8px',
+                fontSize: '13px',
+                fontWeight: 700,
+                maxWidth: '90%',
+                textAlign: 'center'
+              }}
+            >
+              {matchError}
+            </div>
+          )} style={{ position: 'relative' }} aria-label="Поле боя" onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
           <div className="battle-board">
             <div className="battle-half opponent-half">
               <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
