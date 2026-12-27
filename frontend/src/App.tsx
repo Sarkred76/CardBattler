@@ -989,16 +989,6 @@ export default function App() {
                   <div className="cards-grid">
                     {pageCards.map((card) => (
                       <article className={`collection-card-item ${card.count === 0 ? 'not-owned' : 'owned'} ${card.stats_available && !card.unavailable ? 'card-expandable' : ''}`} key={card.id}>
-                        {getCardAbilityDescriptions(card.effects).length > 0 && (
-                          <div className="card-ability-tooltip" role="tooltip">
-                            {getCardAbilityDescriptions(card.effects).map((ability) => (
-                              <div className="card-ability-tooltip-entry" key={`${card.id}-${ability.name}`}>
-                                <b>{ability.icon} {ability.name}</b>
-                                <span>{ability.description}</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
                         <button
                           className="card-artwork card-artwork-button"
                           type="button"
@@ -1099,6 +1089,9 @@ export default function App() {
               <div className="card-stat-badge card-stat-cost"><span>⚡</span><b>{selectedCard.value}</b></div>
               <div className="card-stat-badge card-stat-attack"><span>⚔</span><b>{selectedCard.attack}</b></div>
               <div className="card-stat-badge card-stat-health"><span>♥</span><b>{selectedCard.hp}</b></div>
+              {getCardAbilityDescriptions(selectedCard.effects).map((ability) => (
+                <span className="card-modal-ability-badge" key={`${selectedCard.id}-${ability.name}`}>{ability.icon} {ability.name.toLocaleUpperCase('ru-RU')}</span>
+              ))}
             </div>
             <h2 className="card-modal-title">{selectedCard.title}</h2>
             <p className="card-modal-rarity">{selectedCard.rarity}</p>
