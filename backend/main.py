@@ -488,6 +488,9 @@ def _ensure_matchmaking_schema(conn) -> None:
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS first_player_id TEXT")
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS turn_player_id TEXT")
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS turn_started_at DOUBLE PRECISION")
+        conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS player1_ready BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS player2_ready BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS game_started_at DOUBLE PRECISION")
         for column, definition in [
             ("player1_deck", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
             ("player2_deck", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
@@ -500,6 +503,9 @@ def _ensure_matchmaking_schema(conn) -> None:
             ("player1_turns", "INTEGER NOT NULL DEFAULT 0"),
             ("player2_turns", "INTEGER NOT NULL DEFAULT 0"),
             ("turn_started_at", "DOUBLE PRECISION"),
+            ("player1_ready", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("player2_ready", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("game_started_at", "DOUBLE PRECISION"),
         ]:
             conn.execute(f"ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS {column} {definition}")
         _MATCH_SCHEMA_READY = True
@@ -530,9 +536,10 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
         "player1_deck=%s::jsonb, player2_deck=%s::jsonb, player1_hand=%s::jsonb, player2_hand=%s::jsonb, "
         "player1_charges=1, player2_charges=1, player1_max_charges=1, player2_max_charges=1, "
         "player1_turns=CASE WHEN %s=player1_id THEN 1 ELSE 0 END, "
-        "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END, turn_started_at=%s WHERE lobby_id=%s",
+        "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END, turn_started_at=NULL, "
+        "player1_ready=FALSE, player2_ready=FALSE, game_started_at=NULL WHERE lobby_id=%s",
         (first_player_id, first_player_id, json.dumps(decks[0]), json.dumps(decks[1]),
-         json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id, time.time(), lobby_id),
+         json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id, lobby_id),
     )
 
 
@@ -541,7 +548,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
     lobby = conn.execute(
         "SELECT lobby_id, player1_id, player1_name, player2_id, player2_name, player1_photo_url, player2_photo_url, "
         "first_player_id, turn_player_id, player1_deck, player2_deck, player1_hand, player2_hand, "
-        "player1_charges, player2_charges, player1_max_charges, player2_max_charges, turn_started_at "
+        "player1_charges, player2_charges, player1_max_charges, player2_max_charges, turn_started_at, "
+        "player1_ready, player2_ready, game_started_at "
         "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
         "ORDER BY created_at DESC LIMIT 1", (user_id, user_id)
     ).fetchone()
@@ -551,7 +559,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         _initialize_lobby_state(conn, lobby[0], lobby[1], lobby[3])
         return _battle_payload(conn, user_id, init_data, profile)
     (lobby_id, p1_id, p1_name, p2_id, p2_name, p1_photo, p2_photo, first_player_id, turn_player_id,
-     p1_deck, p2_deck, p1_hand, p2_hand, p1_charges, p2_charges, p1_max, p2_max, turn_started_at) = lobby
+     p1_deck, p2_deck, p1_hand, p2_hand, p1_charges, p2_charges, p1_max, p2_max,
+     turn_started_at, p1_ready, p2_ready, game_started_at) = lobby
     is_first = user_id == p1_id
     opponent_name = p2_name if is_first else p1_name
     opponent_photo = p2_photo if is_first else p1_photo
@@ -583,8 +592,10 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "max_charges": own_max, "is_my_turn": turn_player_id == user_id,
         "turn_player_name": p1_name if turn_player_id == p1_id else p2_name,
         "first_player_name": first_name, "is_first_player": first_player_id == user_id,
-        "turn_started_at": float(turn_started_at or time.time()),
-        "turn_seconds_remaining": max(0, 60 - int(time.time() - float(turn_started_at or time.time()))),
+        "game_started": game_started_at is not None,
+        "both_players_ready": bool(p1_ready and p2_ready),
+        "turn_started_at": float(turn_started_at or 0),
+        "turn_seconds_remaining": max(0, 60 - int(time.time() - float(turn_started_at or time.time()))) if game_started_at is not None else 60,
     }
 
 
@@ -853,6 +864,42 @@ def matchmaking_status(payload: MatchmakingRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="Не удалось проверить поиск игры.") from exc
 
 
+@app.post("/api/matchmaking/ready")
+def matchmaking_ready(payload: MatchmakingRequest) -> dict[str, Any]:
+    """Mark this client as loaded; start the match only after both clients are ready."""
+    user_id, profile = verify_miniapp_user(payload.init_data)
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            lobby = conn.execute(
+                "SELECT lobby_id, player1_id, player2_id, game_started_at FROM miniapp_match_lobbies "
+                "WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
+                "ORDER BY created_at DESC LIMIT 1 FOR UPDATE", (user_id, user_id)
+            ).fetchone()
+            if not lobby:
+                raise HTTPException(status_code=409, detail="Активный матч не найден.")
+            lobby_id, p1, p2, started_at = lobby
+            if started_at is None:
+                ready_column = "player1_ready" if user_id == p1 else "player2_ready"
+                conn.execute(f"UPDATE miniapp_match_lobbies SET {ready_column}=TRUE WHERE lobby_id=%s", (lobby_id,))
+                ready_state = conn.execute(
+                    "SELECT player1_ready, player2_ready FROM miniapp_match_lobbies WHERE lobby_id=%s", (lobby_id,)
+                ).fetchone()
+                if ready_state and ready_state[0] and ready_state[1]:
+                    now = time.time()
+                    conn.execute(
+                        "UPDATE miniapp_match_lobbies SET game_started_at=%s, turn_started_at=%s WHERE lobby_id=%s AND game_started_at IS NULL",
+                        (now, now, lobby_id),
+                    )
+            return {"ok": True, "battle": _battle_payload(conn, user_id, payload.init_data, profile)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Matchmaking ready failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось подтвердить готовность к матчу.") from exc
+
+
 @app.post("/api/matchmaking/end-turn")
 def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
     user_id, profile = verify_miniapp_user(payload.init_data)
@@ -862,13 +909,15 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             _ensure_matchmaking_schema(conn)
             lobby = conn.execute(
                 "SELECT lobby_id, player1_id, player2_id, turn_player_id, player1_deck, player2_deck, "
-                "player1_hand, player2_hand, player1_max_charges, player2_max_charges, player1_turns, player2_turns, turn_started_at "
+                "player1_hand, player2_hand, player1_max_charges, player2_max_charges, player1_turns, player2_turns, turn_started_at, game_started_at "
                 "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
                 "ORDER BY created_at DESC LIMIT 1 FOR UPDATE", (user_id, user_id)
             ).fetchone()
             if not lobby:
                 raise HTTPException(status_code=409, detail="Активный матч не найден.")
-            (lobby_id, p1, p2, turn_player, d1, d2, h1, h2, m1, m2, t1, t2, turn_started_at) = lobby
+            (lobby_id, p1, p2, turn_player, d1, d2, h1, h2, m1, m2, t1, t2, turn_started_at, game_started_at) = lobby
+            if game_started_at is None:
+                raise HTTPException(status_code=409, detail="Ожидаем подключения второго игрока.")
             timed_out = bool(turn_started_at and time.time() - float(turn_started_at) >= 60)
             if turn_player != user_id and not timed_out:
                 raise HTTPException(status_code=409, detail="Сейчас ход противника.")
