@@ -15,6 +15,10 @@ type Card = {
   media_type: string;
   image_url: string;
   count: number;
+  value?: number;
+  attack?: number;
+  hp?: number;
+  stats_available?: boolean;
   unavailable?: boolean;
 };
 
@@ -40,6 +44,7 @@ export default function App() {
   const [page, setPage] = useState(0);
   const [sortMode, setSortMode] = useState<'id' | 'rarity-asc' | 'rarity-desc'>('id');
   const [rarityFilter, setRarityFilter] = useState('Все редкости');
+  const [selectedCard, setSelectedCard] = useState<Card | null>(null);
 
   useEffect(() => {
     const telegram = window.Telegram?.WebApp;
@@ -203,15 +208,21 @@ export default function App() {
                 {visibleCards.length === 0 ? <div className="empty-collection">В каталоге пока нет карточек этой редкости.</div> : (
                   <div className="cards-grid">
                     {pageCards.map((card) => (
-                      <article className={`collection-card-item ${card.count === 0 ? 'not-owned' : 'owned'}`} key={card.id}>
-                        <div className="card-artwork">
-                          {card.unavailable ? (
-                            <div className="card-unavailable">Недоступно</div>
+                      <article className={`collection-card-item ${card.count === 0 ? 'not-owned' : 'owned'} ${card.stats_available && !card.unavailable ? 'card-expandable' : ''}`} key={card.id}>
+                        <button
+                          className="card-artwork card-artwork-button"
+                          type="button"
+                          disabled={!card.stats_available || card.unavailable}
+                          onClick={() => setSelectedCard(card)}
+                          aria-label={card.stats_available ? `Увеличить карточку ${card.title}` : `Карточка ${card.title} недоступна`}
+                        >
+                          {card.unavailable || !card.stats_available ? (
+                            <span className="card-unavailable">Недоступно</span>
                           ) : card.image_url ? (card.media_type === 'animation' && (card.image_url.startsWith('/api/cards/') || /\.(mp4|webm|mov)(\?|$)/i.test(card.image_url)) ? (
                             <video src={card.image_url} autoPlay muted loop playsInline preload="none" />
-                          ) : <img src={card.image_url} alt={card.title} loading="lazy" decoding="async" />) : <div className="card-placeholder">✦</div>}
+                          ) : <img src={card.image_url} alt={card.title} loading="lazy" decoding="async" />) : <span className="card-unavailable">Недоступно</span>}
                           <span className="card-id">#{card.id}</span>
-                        </div>
+                        </button>
                         <div className="card-title" title={card.title}>{card.title}</div>
                         <div className="card-rarity">{card.rarity}</div>
                         <div className="card-quantity">У вас: <b>{card.count} шт.</b></div>
@@ -228,6 +239,24 @@ export default function App() {
             </div>
           )}
         </section>
+      )}
+
+      {selectedCard && (
+        <div className="card-modal-backdrop" role="presentation" onClick={() => setSelectedCard(null)}>
+          <section className="card-modal" role="dialog" aria-modal="true" aria-label={`Карточка ${selectedCard.title}`} onClick={(event) => event.stopPropagation()}>
+            <button className="card-modal-close" type="button" onClick={() => setSelectedCard(null)} aria-label="Закрыть">×</button>
+            <div className="card-modal-artwork">
+              {selectedCard.media_type === 'animation' && (selectedCard.image_url.startsWith('/api/cards/') || /\.(mp4|webm|mov)(\?|$)/i.test(selectedCard.image_url)) ? (
+                <video src={selectedCard.image_url} autoPlay muted loop playsInline />
+              ) : <img src={selectedCard.image_url} alt={selectedCard.title} />}
+              <div className="card-stat-badge card-stat-cost"><span>⚡</span><b>{selectedCard.value}</b></div>
+              <div className="card-stat-badge card-stat-attack"><span>⚔</span><b>{selectedCard.attack}</b></div>
+              <div className="card-stat-badge card-stat-health"><span>♥</span><b>{selectedCard.hp}</b></div>
+            </div>
+            <h2 className="card-modal-title">{selectedCard.title}</h2>
+            <p className="card-modal-rarity">{selectedCard.rarity}</p>
+          </section>
+        </div>
       )}
     </main>
   );

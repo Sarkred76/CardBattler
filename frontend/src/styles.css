@@ -206,3 +206,32 @@ h1, h2, p { margin-top: 0; }
   letter-spacing: 0.04em;
   text-align: center;
 }
+
+
+/* Cards with complete combat stats can be opened for a larger preview. */
+.card-artwork-button { display: block; padding: 0; color: inherit; text-align: inherit; cursor: pointer; }
+.card-artwork-button:disabled { cursor: default; }
+.card-expandable .card-artwork-button:not(:disabled) { transition: border-color .18s ease, transform .18s ease; }
+.card-expandable .card-artwork-button:not(:disabled):hover { border-color: rgba(241,216,156,.85); transform: translateY(-2px); }
+.card-unavailable { box-sizing: border-box; overflow-wrap: anywhere; word-break: normal; font-size: clamp(8px, 1.8vw, 11px); line-height: 1.2; letter-spacing: .015em; }
+
+.card-modal-backdrop { position: fixed; z-index: 1000; inset: 0; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(4,6,11,.84); backdrop-filter: blur(7px); }
+.card-modal { position: relative; width: min( min(82vw, 390px), 440px); max-height: 92dvh; overflow: auto; padding: 18px 16px 16px; border: 1px solid rgba(215,184,117,.48); border-radius: 9px; background: linear-gradient(155deg, #282b36, #11151f 78%); box-shadow: 0 24px 80px rgba(0,0,0,.65), inset 0 0 0 1px rgba(255,255,255,.035); text-align: center; }
+.card-modal-close { position: absolute; z-index: 2; top: 6px; right: 8px; width: 32px; height: 32px; border: 1px solid rgba(255,255,255,.2); border-radius: 50%; color: #fff; background: rgba(5,7,12,.72); font-size: 24px; line-height: 1; cursor: pointer; }
+.card-modal-artwork { position: relative; width: min(100%, 340px); aspect-ratio: 3 / 4; margin: 0 auto; overflow: hidden; border: 1px solid rgba(215,184,117,.55); border-radius: 6px; background: #141925; box-shadow: 0 12px 30px rgba(0,0,0,.42); }
+.card-modal-artwork img, .card-modal-artwork video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.card-stat-badge { position: absolute; display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 43px; padding: 5px 8px; border: 1px solid rgba(255,255,255,.42); border-radius: 7px; color: #fff; background: rgba(8,11,18,.88); box-shadow: 0 2px 8px rgba(0,0,0,.5); font-size: clamp(13px, 4vw, 19px); line-height: 1; text-shadow: 0 1px 2px #000; }
+.card-stat-badge span { font-size: 1.05em; }
+.card-stat-badge b { font-weight: 800; font-variant-numeric: tabular-nums; }
+.card-stat-cost { top: 10px; left: 10px; }
+.card-stat-attack { bottom: 10px; left: 10px; }
+.card-stat-health { right: 10px; bottom: 10px; }
+.card-modal-title { margin: 13px 0 4px; color: #f0e7d6; font-family: 'Marcellus', Georgia, serif; font-size: 17px; }
+.card-modal-rarity { margin: 0; color: var(--gold); font-size: 10px; }
+
+@media (max-width: 560px) {
+  .card-modal { width: min(86vw, 350px); padding: 14px 12px 13px; }
+  .card-modal-artwork { width: 100%; }
+  .card-stat-badge { min-width: 36px; padding: 4px 6px; }
+  .card-unavailable { padding: 5px; font-size: clamp(7px, 2.15vw, 9px); letter-spacing: 0; }
+}
