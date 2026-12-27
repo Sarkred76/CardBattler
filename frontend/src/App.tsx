@@ -419,7 +419,7 @@ export default function App() {
       if (burn?.event_id && burn.event_id !== burnedEventRef.current) {
         burnedEventRef.current = burn.event_id;
         setBurnedCard(burn);
-        window.setTimeout(() => setBurnedCard((current) => current?.id === burn.id ? null : current), 1750);
+        window.setTimeout(() => setBurnedCard((current) => current?.id === burn.id ? null : current), 2750);
       }
       if (battleInfo.charges > previous.charges || battleInfo.max_charges > previous.max_charges) {
         setChargesPulsing(true);

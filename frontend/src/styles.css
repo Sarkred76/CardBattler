@@ -777,14 +777,32 @@ h1, h2, p { margin-top: 0; }
 /* Private local burn animation: only the drawing player's payload contains this card. */
 .battle-burn-animation {
   position:absolute; z-index:90; left:50%; top:34%; display:flex; flex-direction:column; align-items:center; gap:7px;
-  transform:translate(-50%,-50%); pointer-events:none; animation:battle-burn-float 1.65s ease-out both;
+  transform:translate(-50%,-50%); pointer-events:none; animation:battle-burn-float 2.65s ease-out both;
 }
-.battle-burn-card { width:clamp(82px,8vw,112px); padding:4px; border:1px solid rgba(241,207,137,.9); border-radius:8px; background:#1b2230; box-shadow:0 8px 26px rgba(0,0,0,.5); transform-origin:50% 70%; animation:battle-card-ignite 1.55s ease-in both; }
+.battle-burn-card { width:clamp(82px,8vw,112px); padding:4px; border:1px solid rgba(241,207,137,.9); border-radius:8px; background:#1b2230; box-shadow:0 8px 26px rgba(0,0,0,.5); transform-origin:50% 70%; animation:battle-card-ignite 2.55s ease-in both; }
 .battle-burn-card .battle-card-art { position:relative; width:100%; aspect-ratio:5/7; overflow:hidden; border-radius:4px; }
-.battle-burn-card img { width:100%; height:100%; object-fit:cover; animation:battle-burn-reveal 1.55s ease-in-out both; }
-.battle-burn-label { color:#ffd58b; font-size:9px; font-weight:900; letter-spacing:.14em; text-shadow:0 2px 8px #000; animation:battle-burn-label 1.55s ease-in both; }
+.battle-burn-card img { width:100%; height:100%; object-fit:cover; animation:battle-burn-reveal 2.55s ease-in-out both; }
+.battle-burn-label { color:#ffd58b; font-size:9px; font-weight:900; letter-spacing:.14em; text-shadow:0 2px 8px #000; animation:battle-burn-label 2.55s ease-in both; }
 @keyframes battle-burn-reveal { 0% { transform:rotateY(90deg); filter:brightness(.5); } 28% { transform:rotateY(0); filter:brightness(1.25); } 48% { filter:brightness(1.5) sepia(.35); } 100% { filter:brightness(2) sepia(1); } }
 @keyframes battle-card-ignite { 0%,32% { opacity:1; transform:rotateY(0) scale(1); } 52% { filter:brightness(1.8) sepia(.7); box-shadow:0 0 24px #ff9a32,0 0 48px rgba(255,83,25,.75); } 100% { opacity:0; transform:translateY(-28px) scale(.72) rotate(7deg); filter:brightness(2.2) sepia(1) blur(4px); } }
 @keyframes battle-burn-float { 0% { opacity:0; } 12%,72% { opacity:1; } 100% { opacity:0; } }
 @keyframes battle-burn-label { 0%,35% { opacity:0; transform:translateY(5px); } 55%,80% { opacity:1; transform:translateY(0); } 100% { opacity:0; } }
 @media (prefers-reduced-motion:reduce) { .battle-burn-animation,.battle-burn-card,.battle-burn-card img,.battle-burn-label { animation-duration:.01ms !important; } }
+
+
+/* Corrected mirrored placement: equal inset from the central divider on both sides. */
+.battle-played-lane {
+  --battle-lane-divider-inset: clamp(12px, 2.2vh, 24px);
+}
+.opponent-played-lane { top:auto; bottom:var(--battle-lane-divider-inset); }
+.player-played-lane { top:var(--battle-lane-divider-inset); bottom:auto; }
+
+/* Anchor turn status above the divider and the end-turn button immediately below it. */
+.battle-turn-controls { top:42.5%; gap:5px; }
+.battle-turn-status { bottom:calc(100% + 7px); }
+@media (max-width:700px) {
+  .opponent-played-lane { top:auto; bottom:var(--battle-lane-divider-inset); }
+  .player-played-lane { top:var(--battle-lane-divider-inset); bottom:auto; }
+  .battle-turn-controls { top:40%; right:5px; gap:3px; }
+  .battle-turn-status { bottom:calc(100% + 6px); }
+}
