@@ -22,6 +22,15 @@ type Card = {
   unavailable?: boolean;
 };
 
+type BattleCard = { id: number; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number };
+type BattleInfo = {
+  lobby_id: string;
+  player: { name: string; photo_url: string; health: number };
+  opponent: { name: string; photo_url: string; health: number; hand_count: number };
+  hand: BattleCard[];
+  deck_remaining: number;
+  charges: number;
+};
 type AuthResponse = { ok: boolean; player: Player };
 type ScreenState =
   | { status: 'loading' }
@@ -37,7 +46,7 @@ const RARITY_ORDER = [
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>({ status: 'loading' });
   const [initData, setInitData] = useState('');
-  const [view, setView] = useState<'home' | 'collection'>('home');
+  const [view, setView] = useState<'home' | 'collection' | 'battle'>('home');
   const [cards, setCards] = useState<Card[]>([]);
   const [collectionLoading, setCollectionLoading] = useState(false);
   const [collectionError, setCollectionError] = useState('');
@@ -58,6 +67,7 @@ export default function App() {
   const [opponentName, setOpponentName] = useState('');
   const [searchSeconds, setSearchSeconds] = useState(0);
   const [matchError, setMatchError] = useState('');
+  const [battleInfo, setBattleInfo] = useState<BattleInfo | null>(null);
   const searchStartedAt = useRef<number | null>(null);
   const matchPollRef = useRef<number | null>(null);
 
@@ -127,7 +137,7 @@ export default function App() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ init_data: initData }),
     });
-    const body = await response.json() as { detail?: string | { message?: string; missing_cards?: string[] }; status?: string; opponent_name?: string; online_count?: number };
+    const body = await response.json() as { detail?: string | { message?: string; missing_cards?: string[] }; status?: string; opponent_name?: string; online_count?: number; battle?: BattleInfo };
     if (!response.ok) {
       const detail = body.detail;
       const error = new Error(typeof detail === 'string' ? detail : detail?.message || 'Ошибка запроса к серверу.') as Error & { missingCards?: string[] };
@@ -187,7 +197,10 @@ export default function App() {
       const body = await postMatchmaking('/api/matchmaking/search');
       searchStartedAt.current = Date.now();
       setSearchOpen(true); setMatchStatus(body.status === 'matched' ? 'matched' : 'searching');
-      if (body.status === 'matched') setOpponentName(body.opponent_name || 'Игрок');
+      if (body.status === 'matched') {
+        setOpponentName(body.opponent_name || 'Игрок');
+        if (body.battle) setBattleInfo(body.battle);
+      }
     } catch (error) {
       const typed = error as Error & { missingCards?: string[] };
       if (typed.missingCards?.length) setDeckAlert(typed.missingCards);
@@ -207,11 +220,11 @@ export default function App() {
     catch (error) { setMatchError(error instanceof Error ? error.message : 'Не удалось завершить тест.'); return; }
     if (matchPollRef.current !== null) window.clearInterval(matchPollRef.current);
     matchPollRef.current = null;
-    setSearchOpen(false); setMatchStatus('idle'); setOpponentName(''); setSearchSeconds(0);
+    setSearchOpen(false); setMatchStatus('idle'); setOpponentName(''); setSearchSeconds(0); setBattleInfo(null); setView('home');
   };
 
   const rarities = useMemo(() => {
-    const unique = Array.from(new Set(cards.map((card) => card.rarity)));
+    const unique: string[] = Array.from(new Set<string>(cards.map((card) => card.rarity)));
     return [...RARITY_ORDER.filter((rarity) => unique.includes(rarity)), ...unique.filter((rarity) => !RARITY_ORDER.includes(rarity)).sort()];
   }, [cards]);
 
@@ -260,6 +273,7 @@ export default function App() {
         const body = await postMatchmaking('/api/matchmaking/status');
         if (body.status === 'matched') {
           setMatchStatus('matched'); setOpponentName(body.opponent_name || 'Игрок');
+          if (body.battle) setBattleInfo(body.battle);
         }
       } catch (error) {
         setMatchError(error instanceof Error ? error.message : 'Ошибка проверки поиска.');
@@ -269,6 +283,33 @@ export default function App() {
     matchPollRef.current = window.setInterval(() => { void tick(); }, 1000);
     return () => { if (matchPollRef.current !== null) window.clearInterval(matchPollRef.current); matchPollRef.current = null; };
   }, [searchOpen, matchStatus, initData]);
+
+  useEffect(() => {
+    if (!searchOpen || matchStatus !== 'matched' || !battleInfo) return;
+    const timer = window.setTimeout(() => {
+      setSearchOpen(false);
+      setView('battle');
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [searchOpen, matchStatus, battleInfo]);
+
+  useEffect(() => {
+    if (view !== 'battle') return;
+    let stopped = false;
+    const check = async () => {
+      try {
+        const body = await postMatchmaking('/api/matchmaking/status');
+        if (!stopped && body.status === 'finished') {
+          setView('home'); setBattleInfo(null); setMatchStatus('idle');
+        } else if (!stopped && body.status === 'matched' && body.battle) {
+          setBattleInfo(body.battle);
+        }
+      } catch { /* a temporary polling error must not close the battlefield */ }
+    };
+    void check();
+    const timer = window.setInterval(check, 2000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [view, initData]);
 
   return (
     <main className="app-shell">
@@ -321,6 +362,42 @@ export default function App() {
           </section>
           <footer className="footer"><span>ТВОЯ КОЛЛЕКЦИЯ · ТВОЯ ИСТОРИЯ</span><span className="footer-divider" /><span>ПРОЕКТ В РАЗРАБОТКЕ</span></footer>
         </>
+      )}
+
+      {screen.status === 'ready' && view === 'battle' && battleInfo && (
+        <section className="battle-screen" aria-label="Поле боя">
+          <div className="battle-topbar"><div><span className="battle-kicker">CARD ARENA · ТЕСТОВЫЙ БОЙ</span><b>ПОЛЕ БОЯ</b></div><span className="battle-lobby-id">#{battleInfo.lobby_id.slice(0, 8)}</span></div>
+          <div className="battle-board">
+            <div className="battle-half opponent-half">
+              <div className="battle-opponent-hero">
+                <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <img src={battleInfo.opponent.photo_url} alt="Аватар противника" /> : <span>♜</span>}</div>
+                <div className="battle-hero-meta"><b>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
+              </div>
+              <div className="opponent-hand-back" aria-label={`Карт в руке противника: ${battleInfo.opponent.hand_count}`}>
+                {Array.from({ length: 5 }, (_, index) => <div className="battle-card-back" key={index}><span>✦</span></div>)}
+                <small>РУКА · {battleInfo.opponent.hand_count}</small>
+              </div>
+            </div>
+            <div className="battle-divider"><span>✦</span><i /></div>
+            <div className="battle-half player-half">
+              <div className="battle-player-hero">
+                <div className="battle-avatar-wrap">{battleInfo.player.photo_url ? <img src={battleInfo.player.photo_url} alt="Ваша аватарка" /> : <span>♜</span>}</div>
+                <div className="battle-hero-meta"><b>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
+              </div>
+              <div className="battle-hand-area">
+                <div className="battle-hand-label">ВАША РУКА <span>{battleInfo.hand.length} КАРТ</span></div>
+                <div className="battle-hand-cards">
+                  {battleInfo.hand.map((card) => <article className="battle-hand-card" key={card.id}>
+                    {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" /> : <div className="battle-card-placeholder">✦</div>}
+                    <b title={card.title}>{card.title}</b><div className="battle-card-stats"><span>⚡{card.value}</span><span>⚔{card.attack}</span><span>♥{card.hp}</span></div>
+                  </article>)}
+                </div>
+              </div>
+              <div className="battle-resources"><div className="battle-charges"><span>✧</span><b>{battleInfo.charges}</b><small>ЗАРЯДЫ</small></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b><small>КОЛОДА</small></div></div>
+            </div>
+          </div>
+          <div className="battle-footer"><span>ТЕСТОВОЕ ПОЛЕ · МЕХАНИКА БОЯ ЕЩЁ НЕ АКТИВНА</span><button type="button" className="match-primary-button" onClick={finishMatchTest}>Завершить тест</button></div>
+        </section>
       )}
 
       {screen.status === 'ready' && view === 'collection' && (
@@ -432,7 +509,7 @@ export default function App() {
               <h2>Матч найден</h2>
               <p className="match-modal-copy">Ваш противник:</p>
               <div className="match-opponent">{opponentName}</div>
-              <p className="match-test-note">Лобби создано. Боевая часть пока отключена — это тест поиска игроков.</p>
+              <p className="match-test-note">Перемещаем игроков на поле боя…</p>
               {matchError && <p className="match-error">{matchError}</p>}
               <button className="match-primary-button" type="button" onClick={finishMatchTest}>Завершить тест</button>
             </>}
