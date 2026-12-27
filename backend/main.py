@@ -487,6 +487,7 @@ def _ensure_matchmaking_schema(conn) -> None:
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS player2_photo_url TEXT NOT NULL DEFAULT ''")
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS first_player_id TEXT")
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS turn_player_id TEXT")
+        conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS turn_started_at DOUBLE PRECISION")
         for column, definition in [
             ("player1_deck", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
             ("player2_deck", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
@@ -498,6 +499,7 @@ def _ensure_matchmaking_schema(conn) -> None:
             ("player2_max_charges", "INTEGER NOT NULL DEFAULT 1"),
             ("player1_turns", "INTEGER NOT NULL DEFAULT 0"),
             ("player2_turns", "INTEGER NOT NULL DEFAULT 0"),
+            ("turn_started_at", "DOUBLE PRECISION"),
         ]:
             conn.execute(f"ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS {column} {definition}")
         _MATCH_SCHEMA_READY = True
@@ -528,9 +530,9 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
         "player1_deck=%s::jsonb, player2_deck=%s::jsonb, player1_hand=%s::jsonb, player2_hand=%s::jsonb, "
         "player1_charges=1, player2_charges=1, player1_max_charges=1, player2_max_charges=1, "
         "player1_turns=CASE WHEN %s=player1_id THEN 1 ELSE 0 END, "
-        "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END WHERE lobby_id=%s",
+        "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END, turn_started_at=%s WHERE lobby_id=%s",
         (first_player_id, first_player_id, json.dumps(decks[0]), json.dumps(decks[1]),
-         json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id, lobby_id),
+         json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id, time.time(), lobby_id),
     )
 
 
@@ -539,7 +541,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
     lobby = conn.execute(
         "SELECT lobby_id, player1_id, player1_name, player2_id, player2_name, player1_photo_url, player2_photo_url, "
         "first_player_id, turn_player_id, player1_deck, player2_deck, player1_hand, player2_hand, "
-        "player1_charges, player2_charges, player1_max_charges, player2_max_charges "
+        "player1_charges, player2_charges, player1_max_charges, player2_max_charges, turn_started_at "
         "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
         "ORDER BY created_at DESC LIMIT 1", (user_id, user_id)
     ).fetchone()
@@ -549,7 +551,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         _initialize_lobby_state(conn, lobby[0], lobby[1], lobby[3])
         return _battle_payload(conn, user_id, init_data, profile)
     (lobby_id, p1_id, p1_name, p2_id, p2_name, p1_photo, p2_photo, first_player_id, turn_player_id,
-     p1_deck, p2_deck, p1_hand, p2_hand, p1_charges, p2_charges, p1_max, p2_max) = lobby
+     p1_deck, p2_deck, p1_hand, p2_hand, p1_charges, p2_charges, p1_max, p2_max, turn_started_at) = lobby
     is_first = user_id == p1_id
     opponent_name = p2_name if is_first else p1_name
     opponent_photo = p2_photo if is_first else p1_photo
@@ -581,6 +583,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "max_charges": own_max, "is_my_turn": turn_player_id == user_id,
         "turn_player_name": p1_name if turn_player_id == p1_id else p2_name,
         "first_player_name": first_name, "is_first_player": first_player_id == user_id,
+        "turn_started_at": float(turn_started_at or time.time()),
+        "turn_seconds_remaining": max(0, 60 - int(time.time() - float(turn_started_at or time.time()))),
     }
 
 
@@ -858,16 +862,19 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             _ensure_matchmaking_schema(conn)
             lobby = conn.execute(
                 "SELECT lobby_id, player1_id, player2_id, turn_player_id, player1_deck, player2_deck, "
-                "player1_hand, player2_hand, player1_max_charges, player2_max_charges, player1_turns, player2_turns "
+                "player1_hand, player2_hand, player1_max_charges, player2_max_charges, player1_turns, player2_turns, turn_started_at "
                 "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
                 "ORDER BY created_at DESC LIMIT 1 FOR UPDATE", (user_id, user_id)
             ).fetchone()
             if not lobby:
                 raise HTTPException(status_code=409, detail="Активный матч не найден.")
-            (lobby_id, p1, p2, turn_player, d1, d2, h1, h2, m1, m2, t1, t2) = lobby
-            if turn_player != user_id:
+            (lobby_id, p1, p2, turn_player, d1, d2, h1, h2, m1, m2, t1, t2, turn_started_at) = lobby
+            timed_out = bool(turn_started_at and time.time() - float(turn_started_at) >= 60)
+            if turn_player != user_id and not timed_out:
                 raise HTTPException(status_code=409, detail="Сейчас ход противника.")
-            next_player = p2 if user_id == p1 else p1
+            if turn_player == user_id and not timed_out and getattr(payload, "timeout_only", False):
+                raise HTTPException(status_code=409, detail="Время хода ещё не истекло.")
+            next_player = p2 if turn_player == p1 else p1
             next_is_p1 = next_player == p1
             deck = list(d1 if next_is_p1 else d2 or [])
             hand = list(h1 if next_is_p1 else h2 or [])
@@ -881,14 +888,14 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             if next_is_p1:
                 conn.execute(
                     "UPDATE miniapp_match_lobbies SET turn_player_id=%s, player1_deck=%s::jsonb, player1_hand=%s::jsonb, "
-                    "player1_max_charges=%s, player1_charges=%s, player1_turns=%s WHERE lobby_id=%s",
-                    (next_player, json.dumps(deck), json.dumps(hand), maximum, maximum, turns, lobby_id),
+                    "player1_max_charges=%s, player1_charges=%s, player1_turns=%s, turn_started_at=%s WHERE lobby_id=%s",
+                    (next_player, json.dumps(deck), json.dumps(hand), maximum, maximum, turns, time.time(), lobby_id),
                 )
             else:
                 conn.execute(
                     "UPDATE miniapp_match_lobbies SET turn_player_id=%s, player2_deck=%s::jsonb, player2_hand=%s::jsonb, "
-                    "player2_max_charges=%s, player2_charges=%s, player2_turns=%s WHERE lobby_id=%s",
-                    (next_player, json.dumps(deck), json.dumps(hand), maximum, maximum, turns, lobby_id),
+                    "player2_max_charges=%s, player2_charges=%s, player2_turns=%s, turn_started_at=%s WHERE lobby_id=%s",
+                    (next_player, json.dumps(deck), json.dumps(hand), maximum, maximum, turns, time.time(), lobby_id),
                 )
             return {"ok": True, "status": "matched", "battle": _battle_payload(conn, user_id, payload.init_data, profile)}
     except HTTPException:
