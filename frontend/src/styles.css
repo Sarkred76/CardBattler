@@ -885,3 +885,22 @@ h1, h2, p { margin-top: 0; }
   .battle-turn-timer { font-size: 12px; }
   .battle-hourglass { font-size: 23px; }
 }
+
+/* Move both played-card rows down by one full card height from their current anchors. */
+.battle-played-lane {
+  transform: translate(-50%, calc(-50% + var(--battle-table-card-width) * 1.4 + 14px));
+}
+
+/* Slightly lower the vertical timer/hourglass control as well. */
+.battle-turn-controls {
+  top: calc(42.5% + 2.5vh);
+}
+
+@media (max-width: 700px) {
+  .battle-played-lane {
+    transform: translate(-50%, calc(-50% + var(--battle-table-card-width) * 1.4 + 10px));
+  }
+  .battle-turn-controls {
+    top: calc(40% + 2vh);
+  }
+}
