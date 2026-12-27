@@ -70,6 +70,7 @@ export default function App() {
   const [battleInfo, setBattleInfo] = useState<BattleInfo | null>(null);
   const [previewCard, setPreviewCard] = useState<BattleCard | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const battleScreenRef = useRef<HTMLElement | null>(null);
   const searchStartedAt = useRef<number | null>(null);
   const matchPollRef = useRef<number | null>(null);
 
@@ -320,10 +321,16 @@ export default function App() {
   }, []);
 
   const toggleBattleFullscreen = async () => {
+    const battleElement = battleScreenRef.current as (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void }) | null;
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen();
-    } catch { /* Fullscreen can be blocked by browser or Telegram client policy. */ }
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (battleElement?.requestFullscreen) {
+        await battleElement.requestFullscreen();
+      } else if (battleElement?.webkitRequestFullscreen) {
+        await battleElement.webkitRequestFullscreen();
+      }
+    } catch { /* Fullscreen requires a supported desktop browser and a direct user gesture. */ }
   };
 
   return (
@@ -380,12 +387,12 @@ export default function App() {
       )}
 
       {screen.status === 'ready' && view === 'battle' && battleInfo && (
-        <section className="battle-screen" aria-label="Поле боя">
+        <section ref={battleScreenRef} className="battle-screen" aria-label="Поле боя" onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
           <div className="battle-board">
             <div className="battle-half opponent-half">
               <div className="battle-opponent-hero">
-                <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <img src={battleInfo.opponent.photo_url} alt="Аватар противника" /> : <span>♜</span>}</div>
-                <div className="battle-hero-meta"><b>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
+                <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <img src={battleInfo.opponent.photo_url} alt="Аватар противника" draggable={false} /> : <span>♜</span>}</div>
+                <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(7, Math.min(12, 132 / Math.max(1, battleInfo.opponent.name.length)))}px` }}>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
               </div>
               <div className="opponent-hand-back" aria-label={`Карт в руке противника: ${battleInfo.opponent.hand_count}`}>
                 {Array.from({ length: 5 }, (_, index) => <div className="battle-card-back" key={index}><span>✦</span></div>)}
@@ -395,8 +402,8 @@ export default function App() {
             <div className="battle-divider"><span>✦</span><i /></div>
             <div className="battle-half player-half">
               <div className="battle-player-hero">
-                <div className="battle-avatar-wrap">{battleInfo.player.photo_url ? <img src={battleInfo.player.photo_url} alt="Ваша аватарка" /> : <span>♜</span>}</div>
-                <div className="battle-hero-meta"><b>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
+                <div className="battle-avatar-wrap">{battleInfo.player.photo_url ? <img src={battleInfo.player.photo_url} alt="Ваша аватарка" draggable={false} /> : <span>♜</span>}</div>
+                <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(7, Math.min(12, 132 / Math.max(1, battleInfo.player.name.length)))}px` }}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>
               <div className="battle-hand-area">
                 <div className="battle-hand-label">ВАША РУКА <span>{battleInfo.hand.length} КАРТ</span></div>
@@ -413,7 +420,7 @@ export default function App() {
                     aria-label={`Просмотр карты ${card.title}`}
                   >
                     <div className="battle-card-art">
-                      {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" /> : <div className="battle-card-placeholder">✦</div>}
+                      {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" draggable={false} /> : <div className="battle-card-placeholder">✦</div>}
                       <span className="battle-card-badge battle-card-cost">⚡{card.value}</span>
                     </div>
                   </article>)}
@@ -428,7 +435,7 @@ export default function App() {
           </div>
           {previewCard && <div className="battle-card-preview" role="dialog" aria-label={`Карта ${previewCard.title}`}>
             <div className="battle-preview-art">
-              {previewCard.image_url ? <img src={previewCard.image_url} alt={previewCard.title} /> : <div className="battle-card-placeholder">✦</div>}
+              {previewCard.image_url ? <img src={previewCard.image_url} alt={previewCard.title} draggable={false} /> : <div className="battle-card-placeholder">✦</div>}
               <span className="battle-card-badge battle-card-cost">⚡{previewCard.value}</span>
               <span className="battle-card-badge battle-card-attack">⚔{previewCard.attack}</span>
               <span className="battle-card-badge battle-card-hp">♥{previewCard.hp}</span>

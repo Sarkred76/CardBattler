@@ -518,3 +518,27 @@ h1, h2, p { margin-top: 0; }
  .battle-resources { right:clamp(20px,3vw,48px); bottom:18px; }
  .battle-preview-art .battle-card-badge { min-width:38px; min-height:38px; font-size:17px; }
 }
+
+
+/* Battle interaction polish: prevent accidental browser selection and image dragging. */
+.battle-screen, .battle-screen * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.battle-screen img { -webkit-user-drag: none; user-drag: none; pointer-events: none; }
+.battle-screen { overscroll-behavior: none; }
+.battle-hero-meta { flex: 1 1 auto; max-width: calc(100% - 58px); }
+.battle-hero-meta > b { display:block; width:100%; min-width:0; line-height:1.15; }
+
+/* Lift hero and resource panels clear of the expanded fan at the bottom edge. */
+.battle-player-hero, .battle-resources { bottom: clamp(58px, 8vh, 86px); }
+@media (max-width:700px) {
+  .battle-player-hero, .battle-resources { bottom: clamp(58px, 9vh, 78px); }
+  .battle-fullscreen-button { display:none !important; }
+}
+@media (min-width:701px) {
+  .battle-screen:fullscreen { position:fixed; inset:0; width:100vw; height:100vh; min-height:100vh; padding:16px 24px; background:#0d111a; }
+  .battle-screen:fullscreen .battle-board { height:calc(100vh - 56px); }
+}
