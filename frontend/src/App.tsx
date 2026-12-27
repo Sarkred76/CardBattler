@@ -649,9 +649,9 @@ export default function App() {
           </div>
           <div className="battle-turn-controls">
             <div className={`battle-turn-status${battleInfo.is_my_turn ? ' is-my-turn' : ''}`}>{!battleInfo.game_started ? 'ОЖИДАНИЕ СТАРТА' : battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</div>
-            <button type="button" className="battle-end-turn-button" onClick={() => void endBattleTurn()} disabled={!battleInfo.game_started || !battleInfo.is_my_turn || turnSubmitting}>
-              <span>{turnSubmitting ? 'ПЕРЕДАЧА…' : 'ЗАКОНЧИТЬ ХОД'}</span>
+            <button type="button" className="battle-end-turn-button" onClick={() => void endBattleTurn()} disabled={!battleInfo.game_started || !battleInfo.is_my_turn || turnSubmitting} aria-label={turnSubmitting ? 'Передача хода' : 'Закончить ход'} title={turnSubmitting ? 'Передача хода' : 'Закончить ход'}>
               <b className="battle-turn-timer" style={{ color: `hsl(${Math.max(0, turnSeconds >= 30 ? 55 + ((turnSeconds - 30) / 30) * 65 : ((turnSeconds - 10) / 20) * 55)}, 82%, 58%)` }}>{battleInfo.game_started ? `0:${String(turnSeconds).padStart(2, '0')}` : '—:—'}</b>
+              <span className="battle-hourglass" aria-hidden="true">⌛</span>
             </button>
           </div>
           {previewCard && <div className="battle-card-preview" role="dialog" aria-label={`Карта ${previewCard.title}`}>

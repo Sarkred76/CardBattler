@@ -806,3 +806,82 @@ h1, h2, p { margin-top: 0; }
   .battle-turn-controls { top:40%; right:5px; gap:3px; }
   .battle-turn-status { bottom:calc(100% + 6px); }
 }
+
+/* Final battlefield spacing: keep the divider exactly midway between mirrored card rows. */
+.battle-played-lane {
+  --battle-table-card-width: clamp(102px, 11.1vw, 162px);
+  height: clamp(183px, calc(15.54vw + 40px), 267px);
+  min-height: 0;
+  padding: 8px 14px;
+  gap: clamp(26px, 4.5vw, 72px);
+  align-items: center;
+}
+.opponent-played-lane { top: auto; bottom: 0; }
+.player-played-lane { top: 0; bottom: auto; }
+.battle-table-card {
+  flex: 0 1 var(--battle-table-card-width);
+  width: var(--battle-table-card-width);
+  padding: 6px;
+  border-radius: 9px;
+}
+.battle-table-card .battle-card-art { width: 100%; aspect-ratio: 5 / 7; }
+.battle-table-card .battle-card-badge {
+  min-width: clamp(20px, 2.1vw, 31px);
+  min-height: clamp(20px, 2.1vw, 31px);
+  font-size: clamp(10px, .95vw, 15px);
+}
+
+/* A narrow vertical turn control stays at the right edge, clear of the card row. */
+.battle-turn-controls {
+  top: 42.5%;
+  right: 12px;
+  min-width: 0;
+  width: 66px;
+  align-items: stretch;
+  gap: 5px;
+}
+.battle-turn-status {
+  bottom: calc(100% + 7px);
+  max-width: min(250px, 42vw);
+}
+.battle-end-turn-button {
+  width: 58px;
+  min-height: 104px;
+  padding: 9px 5px;
+  margin-left: auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: 9px;
+  border-radius: 11px;
+  white-space: normal;
+}
+.battle-turn-timer {
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1;
+}
+.battle-hourglass {
+  display: block;
+  font-size: 29px;
+  line-height: 1;
+  filter: drop-shadow(0 2px 5px rgba(238, 199, 125, .35));
+}
+@media (max-width: 700px) {
+  .battle-played-lane {
+    --battle-table-card-width: clamp(78px, 24vw, 117px);
+    height: clamp(143px, calc(33.6vw + 34px), 228px);
+    min-height: 0;
+    width: min(76%, 500px);
+    gap: clamp(15px, 4vw, 34px);
+    padding: 5px 8px;
+  }
+  .opponent-played-lane { top: auto; bottom: 0; }
+  .player-played-lane { top: 0; bottom: auto; }
+  .battle-table-card { flex-basis: var(--battle-table-card-width); width: var(--battle-table-card-width); padding: 4px; border-radius: 7px; }
+  .battle-table-card .battle-card-badge { min-width: 18px; min-height: 18px; padding: 1px 3px; font-size: 9px; }
+  .battle-turn-controls { top: 40%; right: 5px; width: 50px; gap: 3px; }
+  .battle-turn-status { bottom: calc(100% + 6px); max-width: 47vw; padding: 4px 6px; font-size: 8px; }
+  .battle-end-turn-button { width: 45px; min-height: 82px; padding: 7px 3px; gap: 7px; border-radius: 9px; }
+  .battle-turn-timer { font-size: 12px; }
+  .battle-hourglass { font-size: 23px; }
+}
