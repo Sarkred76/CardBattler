@@ -952,3 +952,11 @@ h1, h2, p { margin-top: 0; }
   transform: scale(0.666667);
   transform-origin: top left;
 }
+/* Исправление обработки нажатий на карты во время атаки */
+.battle-played-lane > .battle-table-card {
+  pointer-events: auto !important;
+}
+
+.battle-opponent-hero {
+  pointer-events: auto !important;
+}
