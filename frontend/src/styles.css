@@ -914,8 +914,39 @@ h1, h2, p { margin-top: 0; }
 /* Attack and health remain visible on the floating card during drag. */
 .battle-drag-ghost .battle-card-badge { display: grid; z-index: 3; }
 
+/* Drag-to-attack interaction and combat feedback. */
+.battle-own-unit { cursor: grab; touch-action: none; }
+.battle-own-unit.unit-can-attack { filter: drop-shadow(0 0 5px rgba(89,210,255,.55)); }
+.battle-own-unit.unit-can-attack:active { cursor: grabbing; }
+.battle-own-unit.unit-is-attacking { opacity: .38; transform: scale(.94); }
+.battle-table-card[data-opponent-card] { transition: filter .16s ease, transform .16s ease; }
+.attack-target-active { filter: drop-shadow(0 0 10px rgba(255,83,66,.95)) brightness(1.18); transform: scale(1.035); }
+.battle-attack-ghost { position:fixed; z-index:140; width:clamp(88px,10vw,138px); aspect-ratio:5/7; transform:translate(-50%,-55%) rotate(-9deg); pointer-events:none; filter:drop-shadow(0 12px 20px rgba(0,0,0,.7)); }
+.battle-attack-ghost .battle-card-art { width:100%; height:100%; overflow:hidden; border:2px solid #e8c77f; border-radius:8px; }
+.battle-attack-ghost img { width:100%; height:100%; object-fit:cover; }
+.battle-result-overlay { position:absolute; inset:0; z-index:180; display:grid; place-items:center; background:rgba(5,8,14,.78); backdrop-filter:blur(7px); animation:battle-result-in .35s ease both; }
+.battle-result-panel { display:flex; flex-direction:column; align-items:center; gap:22px; min-width:min(340px,88vw); padding:32px 26px; border:1px solid rgba(226,194,132,.8); border-radius:14px; background:linear-gradient(145deg,#222b3b,#10151f); box-shadow:0 24px 80px rgba(0,0,0,.65); }
+.battle-result-panel strong { color:#f4d28f; font-size:clamp(30px,7vw,54px); letter-spacing:.12em; text-shadow:0 3px 18px rgba(232,199,127,.3); }
+.battle-result-panel .match-primary-button { width:auto; min-width:230px; margin:0; }
+@keyframes battle-result-in { from { opacity:0; } to { opacity:1; } }
+.battle-opponent-hero.hero-shattering,.battle-player-hero.hero-shattering { animation:hero-shatter .85s ease-in forwards; }
+@keyframes hero-shatter { 0% { opacity:1; filter:brightness(1); transform:scale(.666667) rotate(0); } 25% { filter:brightness(2.2); } 100% { opacity:0; filter:brightness(2); transform:scale(.48) rotate(-13deg); clip-path:polygon(0 0,100% 0,78% 35%,100% 100%,28% 82%,0 100%); } }
+.battle-attack-instruction { position:absolute; z-index:145; top:15%; left:50%; transform:translateX(-50%); padding:8px 13px; border:1px solid rgba(255,111,91,.65); border-radius:7px; color:#ffe0d8; background:rgba(48,13,16,.9); font-size:clamp(9px,1.3vw,13px); font-weight:800; letter-spacing:.06em; white-space:nowrap; pointer-events:none; }
+.battle-attack-flight { position:fixed; z-index:155; width:clamp(88px,10vw,138px); aspect-ratio:5/7; pointer-events:none; transform:translate(-50%,-50%) rotate(-8deg); animation:battle-card-strike .46s cubic-bezier(.18,.72,.28,1) both; filter:drop-shadow(0 14px 24px rgba(0,0,0,.75)); }
+.battle-attack-flight .battle-card-art { width:100%; height:100%; overflow:hidden; border:2px solid #f1d08d; border-radius:8px; }
+.battle-attack-flight img { width:100%; height:100%; object-fit:cover; }
+@keyframes battle-card-strike { 0% { transform:translate(-50%,-50%) rotate(-8deg) scale(1); } 52% { transform:translate(-50%,-50%) translateY(-76px) rotate(13deg) scale(1.12); } 100% { transform:translate(calc(-50% + var(--attack-dx)),calc(-50% + var(--attack-dy))) rotate(24deg) scale(.82); opacity:.15; } }
+.attack-target-active::after { content:''; position:absolute; inset:-5px; border:2px solid rgba(255,91,70,.9); border-radius:8px; box-shadow:0 0 22px rgba(255,65,48,.65); animation:attack-impact .38s ease-out both; pointer-events:none; }
+@keyframes attack-impact { 0% { opacity:0; transform:scale(.7); } 35% { opacity:1; transform:scale(1.08); } 100% { opacity:0; transform:scale(1.2); } }
+.battle-destroyed-card { position:absolute; z-index:150; left:50%; width:clamp(86px,9vw,126px); aspect-ratio:5/7; pointer-events:none; filter:drop-shadow(0 10px 18px rgba(0,0,0,.7)); animation:card-tear-apart .9s ease-out forwards; }
+.battle-destroyed-card.opponent { top:27%; }
+.battle-destroyed-card.player { top:57%; }
+.battle-destroyed-card .battle-card-art { width:100%; height:100%; overflow:hidden; border:1px solid rgba(238,205,143,.8); border-radius:7px; }
+.battle-destroyed-card img { width:100%; height:100%; object-fit:cover; }
+@keyframes card-tear-apart { 0% { opacity:1; transform:translate(-50%,0) rotate(0) scale(1); clip-path:inset(0); } 25% { filter:brightness(1.9); } 55% { opacity:.9; transform:translate(calc(-50% - 13px),-8px) rotate(-12deg) scale(1.04); clip-path:polygon(0 0,100% 0,83% 30%,100% 50%,72% 57%,100% 100%,25% 88%,0 100%,13% 48%); } 100% { opacity:0; transform:translate(calc(-50% + 24px),34px) rotate(25deg) scale(.7); clip-path:polygon(0 0,50% 22%,100% 0,78% 52%,100% 100%,28% 78%,0 100%); } }
 
-/* Hero frame scale: both anchored at upper-left */
+
+/* Keep the compact hero-frame scale from the previous approved UI patch. */
 .battle-opponent-hero,
 .battle-player-hero {
   transform: scale(0.666667);

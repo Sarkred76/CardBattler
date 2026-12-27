@@ -22,7 +22,7 @@ type Card = {
   unavailable?: boolean;
 };
 
-type BattleCard = { id: number; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number };
+type BattleCard = { id: number; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean };
 type BattleInfo = {
   lobby_id: string;
   player: { name: string; photo_url: string; health: number };
@@ -108,6 +108,13 @@ export default function App() {
   const [draggingCardId, setDraggingCardId] = useState<number | null>(null);
   const [dragPosition, setDragPosition] = useState<{ x: number; y: number } | null>(null);
   const [playingCard, setPlayingCard] = useState(false);
+  const [attackingCardId, setAttackingCardId] = useState<number | null>(null);
+  const [attackTarget, setAttackTarget] = useState<{ type: 'card' | 'hero'; id?: number } | null>(null);
+  const [attackAnimating, setAttackAnimating] = useState(false);
+  const [attackFlight, setAttackFlight] = useState<{ card: BattleCard; x: number; y: number; dx: number; dy: number } | null>(null);
+  const [destroyedCards, setDestroyedCards] = useState<Array<{ card: BattleCard; side: 'player' | 'opponent' }>>([]);
+  const [gameResult, setGameResult] = useState<'win' | 'loss' | null>(null);
+  const resultTimerStartedRef = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [firstTurnNotice, setFirstTurnNotice] = useState('');
   const [turnSubmitting, setTurnSubmitting] = useState(false);
@@ -186,12 +193,12 @@ export default function App() {
     }
   };
 
-  const postMatchmaking = async (path: string, extra: Record<string, number> = {}) => {
+  const postMatchmaking = async (path: string, extra: Record<string, number | string> = {}) => {
     const response = await fetch(path, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ init_data: initData, ...extra }),
     });
-    const body = await response.json() as { detail?: string | { message?: string; missing_cards?: string[] }; status?: string; opponent_name?: string; online_count?: number; battle?: BattleInfo };
+    const body = await response.json() as { detail?: string | { message?: string; missing_cards?: string[] }; status?: string; opponent_name?: string; online_count?: number; winner_id?: string | null; battle?: BattleInfo };
     if (!response.ok) {
       const detail = body.detail;
       const error = new Error(typeof detail === 'string' ? detail : detail?.message || 'Ошибка запроса к серверу.') as Error & { missingCards?: string[] };
@@ -299,6 +306,71 @@ export default function App() {
     }
   };
 
+  const submitAttack = async (target: { type: 'card' | 'hero'; id?: number }) => {
+    if (!battleInfo || attackingCardId === null || attackAnimating) return;
+    setAttackAnimating(true);
+    try {
+      const body = await postMatchmaking('/api/matchmaking/attack', {
+        attacker_card_id: attackingCardId,
+        target_type: target.type,
+        ...(target.id ? { target_card_id: target.id } : {}),
+      });
+      if (body.battle) setBattleInfo(body.battle);
+      if (body.winner_id) {
+        const winnerId = body.winner_id;
+        setBattleInfo((current) => current ? ({ ...current, ...(body.winner_id === screenPlayerIdRef.current ? { opponent: { ...current.opponent, health: 0 } } : { player: { ...current.player, health: 0 } }) }) : current);
+        if (!resultTimerStartedRef.current) { resultTimerStartedRef.current = true; window.setTimeout(() => setGameResult(winnerId === screenPlayerIdRef.current ? 'win' : 'loss'), 2850); }
+      }
+    } catch (error) {
+      setMatchError(error instanceof Error ? error.message : 'Не удалось атаковать цель.');
+    } finally {
+      setAttackingCardId(null); setAttackTarget(null); setDragPosition(null);
+      window.setTimeout(() => setAttackAnimating(false), 350);
+    }
+  };
+
+  const screenPlayerIdRef = useRef('');
+  useEffect(() => { if (screen.status === 'ready') screenPlayerIdRef.current = screen.player.id; }, [screen]);
+
+  useEffect(() => {
+    if (attackingCardId === null) return;
+    const findTarget = (x: number, y: number) => {
+      const element = document.elementFromPoint(x, y) as HTMLElement | null;
+      const card = element?.closest('[data-opponent-card]') as HTMLElement | null;
+      if (card) return { type: 'card' as const, id: Number(card.dataset.opponentCard) };
+      if (element?.closest('[data-opponent-hero]')) return { type: 'hero' as const };
+      return null;
+    };
+    const move = (event: PointerEvent) => {
+      setDragPosition({ x: event.clientX, y: event.clientY });
+      setAttackTarget(findTarget(event.clientX, event.clientY));
+    };
+    const up = (event: PointerEvent) => {
+      const target = findTarget(event.clientX, event.clientY);
+      if (target) {
+        const sourceCard = battleInfo?.played_cards.find((item) => item.id === attackingCardId);
+        const sourceElement = document.querySelector(`[data-attacker-card-id=\"${attackingCardId}\"]`) as HTMLElement | null;
+        const element = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-opponent-card], [data-opponent-hero]') as HTMLElement | null;
+        if (sourceCard && sourceElement && element) {
+          const sourceRect = sourceElement.getBoundingClientRect();
+          const targetRect = element.getBoundingClientRect();
+          const startX = sourceRect.left + sourceRect.width / 2;
+          const startY = sourceRect.top + sourceRect.height / 2;
+          const endX = targetRect.left + targetRect.width / 2;
+          const endY = targetRect.top + targetRect.height / 2;
+          setAttackFlight({ card: sourceCard, x: startX, y: startY, dx: endX - startX, dy: endY - startY });
+          window.setTimeout(() => setAttackFlight(null), 520);
+        }
+        void submitAttack(target);
+      } else { setAttackingCardId(null); setAttackTarget(null); setDragPosition(null); }
+    };
+    const cancel = () => { setAttackingCardId(null); setAttackTarget(null); setDragPosition(null); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel); };
+  }, [attackingCardId, battleInfo, attackAnimating]);
+
   useEffect(() => {
     if (draggingCardId === null) return;
     const handlePointerMove = (event: PointerEvent) => setDragPosition({ x: event.clientX, y: event.clientY });
@@ -332,7 +404,7 @@ export default function App() {
     catch (error) { setMatchError(error instanceof Error ? error.message : 'Не удалось завершить тест.'); return; }
     if (matchPollRef.current !== null) window.clearInterval(matchPollRef.current);
     matchPollRef.current = null;
-    setSearchOpen(false); setMatchStatus('idle'); setOpponentName(''); setSearchSeconds(0); setBattleInfo(null); setView('home');
+    setSearchOpen(false); setMatchStatus('idle'); setOpponentName(''); setSearchSeconds(0); setBattleInfo(null); setGameResult(null); resultTimerStartedRef.current = false; setView('home');
   };
 
   const rarities = useMemo(() => {
@@ -409,6 +481,14 @@ export default function App() {
     if (!battleInfo) return;
     const previous = previousBattleRef.current;
     if (previous && previous.lobby_id === battleInfo.lobby_id) {
+      const destroyed = [
+        ...previous.played_cards.filter((oldCard) => !battleInfo.played_cards.some((card) => card.id === oldCard.id)).map((card) => ({ card, side: 'player' as const })),
+        ...previous.opponent_played_cards.filter((oldCard) => !battleInfo.opponent_played_cards.some((card) => card.id === oldCard.id)).map((card) => ({ card, side: 'opponent' as const })),
+      ];
+      if (destroyed.length) {
+        setDestroyedCards(destroyed);
+        window.setTimeout(() => setDestroyedCards([]), 950);
+      }
       const previousIds = new Set(previous.hand.map((card) => card.id));
       const added = battleInfo.hand.filter((card) => !previousIds.has(card.id)).map((card) => card.id);
       if (added.length) {
@@ -479,7 +559,12 @@ export default function App() {
       try {
         const body = await postMatchmaking('/api/matchmaking/status');
         if (!stopped && body.status === 'finished') {
-          setView('home'); setBattleInfo(null); setMatchStatus('idle');
+          if (body.winner_id) {
+            const winnerId = body.winner_id;
+            setBattleInfo((current) => current ? ({ ...current, ...(body.winner_id === screenPlayerIdRef.current ? { opponent: { ...current.opponent, health: 0 } } : { player: { ...current.player, health: 0 } }) }) : current);
+            if (!resultTimerStartedRef.current) { resultTimerStartedRef.current = true; window.setTimeout(() => setGameResult(winnerId === screenPlayerIdRef.current ? 'win' : 'loss'), 2850); }
+          }
+          else { setView('home'); setBattleInfo(null); setMatchStatus('idle'); }
         } else if (!stopped && body.status === 'matched' && body.battle) {
           setBattleInfo(body.battle);
           if (!body.battle.game_started) {
@@ -571,7 +656,7 @@ export default function App() {
         <section ref={battleScreenRef} className="battle-screen" style={{ position: 'relative' }} aria-label="Поле боя" onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
           <div className="battle-board">
             <div className="battle-half opponent-half">
-              <div className="battle-opponent-hero">
+              <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
                 <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <img src={battleInfo.opponent.photo_url} alt="Аватар противника" draggable={false} /> : <span>♜</span>}</div>
                 <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(3, Math.min(12, 90 / Math.max(1, battleInfo.opponent.name.length)))}px` }}>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
               </div>
@@ -580,19 +665,19 @@ export default function App() {
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
-                {battleInfo.opponent_played_cards.map((card) => <article className="battle-table-card" data-played-card="true" key={card.id}>
+                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${attackTarget?.type === 'card' && attackTarget.id === card.id ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} key={card.id}>
                   <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
               </div>
             </div>
             <div className="battle-divider"><span>✦</span><i /></div>
             <div className="battle-half player-half">
-              <div className="battle-player-hero">
+              <div className={`battle-player-hero${battleInfo.player.health <= 0 ? ' hero-shattering' : ''}`}>
                 <div className="battle-avatar-wrap">{battleInfo.player.photo_url ? <img src={battleInfo.player.photo_url} alt="Ваша аватарка" draggable={false} /> : <span>♜</span>}</div>
                 <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(3, Math.min(12, 90 / Math.max(1, battleInfo.player.name.length)))}px` }}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
-                {battleInfo.played_cards.map((card) => <article className="battle-table-card" data-played-card="true" key={card.id}>
+                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingCardId === card.id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} key={card.id} onPointerDown={(event) => { if (battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingCardId === null && !attackAnimating) { event.preventDefault(); setPreviewCard(null); setAttackingCardId(card.id); setDragPosition({ x: event.clientX, y: event.clientY }); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы атаковать картой ${card.title}`}>
                   <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}
@@ -637,6 +722,10 @@ export default function App() {
               <div className="battle-card-art"><img src={draggedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{draggedCard.value}</span><span className="battle-card-badge battle-card-attack">⚔{draggedCard.attack}</span><span className="battle-card-badge battle-card-hp">♥{draggedCard.hp}</span></div>
             </div> : null;
           })()}
+          {destroyedCards.map(({ card, side }) => <div className={`battle-destroyed-card ${side}`} key={`${side}-${card.id}`}><div className="battle-card-art"><img src={card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥0</span></div></div>)}
+          {attackFlight && <div className="battle-attack-flight" style={{ left: attackFlight.x, top: attackFlight.y, ['--attack-dx' as string]: `${attackFlight.dx}px`, ['--attack-dy' as string]: `${attackFlight.dy}px` } as CSSProperties}><div className="battle-card-art"><img src={attackFlight.card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{attackFlight.card.attack}</span><span className="battle-card-badge battle-card-hp">♥{attackFlight.card.hp}</span></div></div>}
+          {attackingCardId !== null && dragPosition && (() => { const card = battleInfo.played_cards.find((item) => item.id === attackingCardId); return card ? <><div className="battle-attack-ghost" style={{ left: dragPosition.x, top: dragPosition.y }}><div className="battle-card-art"><img src={card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div></div><div className="battle-attack-instruction">ОТПУСТИТЕ НА ЦЕЛИ ДЛЯ АТАКИ</div></> : null; })()}
+          {gameResult && <div className="battle-result-overlay" role="dialog" aria-modal="true"><div className="battle-result-panel"><strong>{gameResult === 'win' ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ'}</strong><button type="button" className="match-primary-button" onClick={() => void finishMatchTest()}>ВЫХОД В ГЛАВНОЕ МЕНЮ</button></div></div>}
           {!battleInfo.game_started && <div className="battle-start-wait" role="status"><div className="battle-start-wait-icon">⚔</div><b>ОЖИДАНИЕ СОПЕРНИКА</b><span>{battleInfo.both_players_ready ? 'Синхронизируем начало матча…' : 'Поле боя загружено. Ждём подключения второго игрока…'}</span><i className="battle-start-wait-dots"><em /><em /><em /></i></div>}
           {burnedCard && <div className="battle-burn-animation" key={battleInfo.last_burned_card?.event_id || burnedCard.id} aria-hidden="true">
             <div className="battle-burn-card"><div className="battle-card-art"><img src={burnedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{burnedCard.value}</span><span className="battle-card-badge battle-card-attack">⚔{burnedCard.attack}</span><span className="battle-card-badge battle-card-hp">♥{burnedCard.hp}</span></div></div>
