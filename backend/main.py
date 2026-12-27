@@ -157,6 +157,29 @@ def read_card_catalogue() -> list[dict[str, Any]]:
             card_id = int(card_id)
         except (TypeError, ValueError):
             continue
+        # Stats are read from the same JSONB card record that the Telegram bot edits.
+        # A card is available only when all three values exist, are valid
+        # non-negative integers, and are not all zero (all-zero marks a disabled card).
+        stats: dict[str, int] = {}
+        stats_valid = True
+        for stat_name in ("value", "attack", "hp"):
+            raw_stat = card.get(stat_name)
+            if isinstance(raw_stat, bool) or raw_stat is None:
+                stats_valid = False
+                break
+            try:
+                parsed_stat = int(raw_stat)
+                if parsed_stat < 0 or str(raw_stat).strip() not in {str(parsed_stat), f"+{parsed_stat}"}:
+                    stats_valid = False
+                    break
+            except (TypeError, ValueError):
+                stats_valid = False
+                break
+            stats[stat_name] = parsed_stat
+
+        if stats_valid and all(stats[name] == 0 for name in ("value", "attack", "hp")):
+            stats_valid = False
+
         result.append({
             "id": card_id,
             "title": str(card.get("title") or f"Карточка #{card_id}"),
@@ -165,6 +188,8 @@ def read_card_catalogue() -> list[dict[str, Any]]:
             "media_source": str(card.get("media_source") or "url"),
             "image_url": str(card.get("image_url") or ""),
             "has_file": bool(card.get("file_id")),
+            "stats_available": stats_valid,
+            **(stats if stats_valid else {}),
         })
     result.sort(key=lambda item: item["id"])
     return result
@@ -190,7 +215,7 @@ def get_collection(payload: CollectionRequest) -> dict[str, Any]:
         card["count"] = counts.get(card["id"], 0)
         # Highlight cards are intentionally not rendered until their game media
         # format is supported. Do not request or transfer their original files.
-        if card["rarity"].strip().lower() == "highlight":
+        if card["rarity"].strip().lower() == "highlight" or not card.get("stats_available", False):
             card["image_url"] = ""
             card["unavailable"] = True
         else:
