@@ -1101,10 +1101,10 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                     own = [u for u in own if u is not attacker]
                     own_ids = [int(u["card_id"]) for u in own]
             if is_p1:
-                conn.execute("UPDATE miniapp_match_lobbies SET player1_units=%s::jsonb, player2_units=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, winner_id=%s, status=CASE WHEN %s IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                conn.execute("UPDATE miniapp_match_lobbies SET player1_units=%s::jsonb, player2_units=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
                     (json.dumps(own), json.dumps(enemy), json.dumps(own_ids), json.dumps(enemy_ids), hp1, hp2, winner_id, winner_id, winner_id, time.time(), lobby_id))
             else:
-                conn.execute("UPDATE miniapp_match_lobbies SET player1_units=%s::jsonb, player2_units=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, winner_id=%s, status=CASE WHEN %s IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                conn.execute("UPDATE miniapp_match_lobbies SET player1_units=%s::jsonb, player2_units=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
                     (json.dumps(enemy), json.dumps(own), json.dumps(enemy_ids), json.dumps(own_ids), hp1, hp2, winner_id, winner_id, winner_id, time.time(), lobby_id))
             return {"ok": True, "winner_id": winner_id, "battle": _battle_payload(conn, user_id, payload.init_data, profile) if winner_id is None else None}
     except HTTPException:
