@@ -44,6 +44,7 @@ type BattleInfo = {
   both_players_ready: boolean;
   last_burned_card?: (BattleCard & { event_id: number }) | null;
   last_fatigue_damage?: { damage: number; event_id: number } | null;
+  last_discharge?: { event_id: number; target?: string } | null;
   last_attack?: (BattleCard & { event_id: number; attacker_id: string; target_type: 'card' | 'hero'; target_card_id?: number | null; shield_break_card_ids?: number[] }) | null;
 };
 type AuthResponse = { ok: boolean; player: Player };
@@ -163,6 +164,8 @@ export default function App() {
   const [drawnCardIds, setDrawnCardIds] = useState<number[]>([]);
   const [burnedCard, setBurnedCard] = useState<BattleCard | null>(null);
   const [fatigueDamage, setFatigueDamage] = useState<{ damage: number; event_id: number } | null>(null);
+  const [dischargeAnimation, setDischargeAnimation] = useState<{ event_id: number } | null>(null);
+  const dischargeEventRef = useRef<number | null>(null);
   const fatigueEventRef = useRef<number | null>(null);
   const handPointerRef = useRef<{ pointerId: number; card: BattleCard; x: number; y: number; canPlay: boolean } | null>(null);
   const handPressTimerRef = useRef<number | null>(null);
@@ -621,6 +624,12 @@ export default function App() {
         setDrawnCardIds(added);
         window.setTimeout(() => setDrawnCardIds([]), 1150);
       }
+      const discharge = battleInfo.last_discharge;
+      if (discharge?.event_id && discharge.event_id !== dischargeEventRef.current) {
+        dischargeEventRef.current = discharge.event_id;
+        setDischargeAnimation({ event_id: discharge.event_id });
+        window.setTimeout(() => setDischargeAnimation((current) => current?.event_id === discharge.event_id ? null : current), 1900);
+      }
       const fatigue = battleInfo.last_fatigue_damage;
       if (fatigue?.event_id && fatigue.event_id !== fatigueEventRef.current) {
         fatigueEventRef.current = fatigue.event_id;
@@ -959,6 +968,7 @@ export default function App() {
           {attackingCardId !== null && dragPosition && (() => { const card = battleInfo.played_cards.find((item) => item.id === attackingCardId); return card ? <><div className="battle-attack-ghost" style={{ left: dragPosition.x, top: dragPosition.y }}><div className="battle-card-art"><img src={card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div></div><div className="battle-attack-instruction">ОТПУСТИТЕ НА ЦЕЛИ ДЛЯ АТАКИ</div></> : null; })()}
           {gameResult && <div className="battle-result-overlay" role="dialog" aria-modal="true"><div className="battle-result-panel"><strong>{gameResult === 'win' ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ'}</strong><button type="button" className="match-primary-button" onClick={() => void finishMatchTest()}>ВЫХОД В ГЛАВНОЕ МЕНЮ</button></div></div>}
           {!battleInfo.game_started && <div className="battle-start-wait" role="status"><div className="battle-start-wait-icon">⚔</div><b>ОЖИДАНИЕ СОПЕРНИКА</b><span>{battleInfo.both_players_ready ? 'Синхронизируем начало матча…' : 'Поле боя загружено. Ждём подключения второго игрока…'}</span><i className="battle-start-wait-dots"><em /><em /><em /></i></div>}
+          {dischargeAnimation && <div className="battle-discharge-animation" key={dischargeAnimation.event_id} aria-live="polite"><span>⚡</span><strong>РАЗРЯД!</strong><small>−1 К МАКСИМУМУ ЗАРЯДОВ НА СЛЕДУЮЩЕМ ХОДУ</small></div>}
           {fatigueDamage && <div className="battle-fatigue-animation" key={fatigueDamage.event_id} aria-live="polite"><span className="battle-fatigue-icon">☠</span><strong>−{fatigueDamage.damage}</strong><small>УРОН ОТ УСТАЛОСТИ</small></div>}
           {burnedCard && <div className="battle-burn-animation" key={battleInfo.last_burned_card?.event_id || burnedCard.id} aria-hidden="true">
             <div className="battle-burn-card"><div className="battle-card-art"><img src={burnedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{burnedCard.value}</span><span className="battle-card-badge battle-card-attack">⚔{burnedCard.attack}</span><span className="battle-card-badge battle-card-hp">♥{burnedCard.hp}</span></div></div>
