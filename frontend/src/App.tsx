@@ -23,7 +23,7 @@ type Card = {
   effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>;
 };
 
-type BattleCard = { id: number; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
+type BattleCard = { id: number; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
 type BattleInfo = {
   lobby_id: string;
   player: { name: string; photo_url: string; health: number };
@@ -44,7 +44,7 @@ type BattleInfo = {
   both_players_ready: boolean;
   last_burned_card?: (BattleCard & { event_id: number }) | null;
   last_fatigue_damage?: { damage: number; event_id: number } | null;
-  last_attack?: (BattleCard & { event_id: number; attacker_id: string; target_type: 'card' | 'hero'; target_card_id?: number | null }) | null;
+  last_attack?: (BattleCard & { event_id: number; attacker_id: string; target_type: 'card' | 'hero'; target_card_id?: number | null; shield_break_card_ids?: number[] }) | null;
 };
 type AuthResponse = { ok: boolean; player: Player };
 type ScreenState =
@@ -68,13 +68,13 @@ const ABILITY_DICTIONARY = [
     timing: 'Постоянный эффект: действует всё время, пока карта находится на поле боя.',
   },
   {
-    type: 'on_play_draw',
-    name: 'При розыгрыше',
-    dictionaryName: '▶ При розыгрыше',
-    icon: '▶',
+    type: 'on_play_draw', name: 'При розыгрыше', dictionaryName: '▶ При розыгрыше', icon: '▶',
     description: 'Значок ▶ обозначает эффект, который срабатывает при розыгрыше карты. Он указывает момент активации эффекта, а не конкретное действие.',
     timing: 'Срабатывает один раз сразу после того, как карта разыграна и помещена на поле боя.',
   },
+  { type: 'discharge', name: 'Разряд', icon: '▶', description: 'В следующий ход противника его максимальное количество зарядов увеличится на 1 меньше обычного. Затем накопление зарядов продолжится как обычно.', timing: 'Срабатывает один раз при розыгрыше карты.' },
+  { type: 'shield', name: 'Щит', icon: '🛡', description: 'Поглощает первый полученный картой урон — как от атаки противника, так и от ответного удара после собственной атаки.', timing: 'Действует, пока щит не поглотит первый урон. После этого щит ломается.' },
+  { type: 'double_attack', name: 'Двойная атака', icon: '⚔', description: 'Позволяет этой карте атаковать дважды за один ход.', timing: 'Постоянный эффект: действует всё время, пока карта находится на поле боя.' },
 ];
 
 function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>) {
@@ -865,7 +865,7 @@ export default function App() {
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
-                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${attackTarget?.type === 'card' && attackTarget.id === card.id ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.id} key={card.id}>
+                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${card.shield_active ? ' battle-shield-active' : ''}${battleInfo.last_attack?.shield_break_card_ids?.includes(card.id) ? ' battle-shield-break' : ''}${attackTarget?.type === 'card' && attackTarget.id === card.id ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.id} key={card.id}>
                   <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} />{getCardAbilityDescriptions(card.effects).map((ability, abilityIndex) => <span className="battle-card-effect-badge" style={{ top: `${4 + abilityIndex * 17}px` }} key={`${card.id}-${ability.name}`}>{ability.name === 'При розыгрыше' ? '▶ ВЗЯТЬ КАРТУ' : `${ability.icon} ${ability.name.toLocaleUpperCase('ru-RU')}`}</span>)}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
               </div>
@@ -877,7 +877,7 @@ export default function App() {
                 <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(3, Math.min(12, 90 / Math.max(1, battleInfo.player.name.length)))}px` }}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
-                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingCardId === card.id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} key={card.id} onPointerDown={(event) => { if (battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingCardId === null && !attackAnimating) { event.preventDefault(); setPreviewCard(null); setAttackingCardId(card.id); setDragPosition({ x: event.clientX, y: event.clientY }); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы атаковать картой ${card.title}`}>
+                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.shield_active ? ' battle-shield-active' : ''}${battleInfo.last_attack?.shield_break_card_ids?.includes(card.id) ? ' battle-shield-break' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingCardId === card.id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} key={card.id} onPointerDown={(event) => { if (battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingCardId === null && !attackAnimating) { event.preventDefault(); setPreviewCard(null); setAttackingCardId(card.id); setDragPosition({ x: event.clientX, y: event.clientY }); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы атаковать картой ${card.title}`}>
                   <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} />{getCardAbilityDescriptions(card.effects).map((ability, abilityIndex) => <span className="battle-card-effect-badge" style={{ top: `${4 + abilityIndex * 17}px` }} key={`${card.id}-${ability.name}`}>{ability.name === 'При розыгрыше' ? '▶ ВЗЯТЬ КАРТУ' : `${ability.icon} ${ability.name.toLocaleUpperCase('ru-RU')}`}</span>)}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}

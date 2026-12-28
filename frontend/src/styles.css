@@ -1022,3 +1022,36 @@ h1, h2, p { margin-top: 0; }
 .battle-fatigue-animation small { color:#ffd2c9; font-size:8px; font-weight:900; letter-spacing:.12em; }
 @keyframes battle-fatigue-hit { 0% { opacity:0; transform:translate(-50%,-35%) scale(.55); filter:brightness(1.8); } 18% { opacity:1; transform:translate(-50%,-55%) scale(1.12); } 35% { transform:translate(-50%,-50%) scale(.96); } 72% { opacity:1; transform:translate(-50%,-80%) scale(1); } 100% { opacity:0; transform:translate(-50%,-115%) scale(.92); } }
 @media (prefers-reduced-motion:reduce) { .battle-fatigue-animation { animation-duration:.01ms !important; } }
+
+
+/* Shield dome: visible while the unit still has its first-hit protection. */
+.battle-shield-active .battle-card-art::after {
+  content:"";
+  position:absolute;
+  z-index:2;
+  inset:2% 2% 1%;
+  border:2px solid rgba(151,220,255,.82);
+  border-radius:48% 48% 13% 13% / 34% 34% 10% 10%;
+  background:radial-gradient(ellipse at 50% 34%, rgba(166,225,255,.28), rgba(90,170,225,.12) 58%, rgba(90,170,225,.03) 76%);
+  box-shadow:inset 0 0 12px rgba(177,231,255,.35), 0 0 13px rgba(103,193,255,.55);
+  pointer-events:none;
+}
+.battle-shield-break .battle-card-art::after {
+  content:"";
+  position:absolute;
+  z-index:2;
+  inset:2% 2% 1%;
+  border:2px solid rgba(190,232,255,.95);
+  border-radius:48% 48% 13% 13% / 34% 34% 10% 10%;
+  background:rgba(160,220,255,.2);
+  pointer-events:none;
+  animation:battle-shield-shatter .62s ease-out both;
+}
+@keyframes battle-shield-shatter {
+  0% { opacity:1; transform:scale(1); clip-path:polygon(0 0,100% 0,100% 100%,0 100%); }
+  38% { opacity:.95; transform:scale(1.08); clip-path:polygon(0 0,100% 0,88% 35%,100% 100%,18% 100%,0 56%); }
+  100% { opacity:0; transform:scale(1.2); clip-path:polygon(0 0,22% 12%,38% 0,54% 26%,77% 4%,100% 0,80% 42%,100% 76%,63% 68%,46% 100%,28% 72%,0 100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .battle-shield-break .battle-card-art::after { animation-duration:.01ms; }
+}
