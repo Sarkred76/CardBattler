@@ -1010,3 +1010,15 @@ h1, h2, p { margin-top: 0; }
   .ability-dictionary-copy h2 { font-size: 16px; }
   .ability-dictionary-copy p { font-size: 10px; }
 }
+
+
+/* Hand-card inspection: hold to inspect, move to drag; ability markers are visible in hand and on board. */
+.battle-hand-card { touch-action: none; }
+.battle-card-effect-badge { position:absolute; top:4px; left:50%; transform:translateX(-50%); z-index:3; max-width:calc(100% - 8px); padding:2px 5px; border-radius:4px; background:rgba(26,83,75,.94); color:#e8fff7; border:1px solid rgba(164,232,210,.8); font-size:7px; line-height:1.2; font-weight:900; white-space:nowrap; letter-spacing:.15px; pointer-events:none; text-align:center; }
+.battle-preview-art .battle-card-effect-badge { max-width:calc(100% - 12px); padding:3px 7px; font-size:10px; }
+.battle-fatigue-animation { position:absolute; left:50%; top:57%; z-index:65; display:flex; flex-direction:column; align-items:center; gap:2px; min-width:138px; padding:9px 16px 8px; border:1px solid rgba(255,111,91,.8); border-radius:10px; background:linear-gradient(145deg,rgba(74,19,25,.96),rgba(25,13,22,.96)); color:#ffe7df; box-shadow:0 0 22px rgba(255,55,45,.38),0 10px 30px rgba(0,0,0,.45); pointer-events:none; transform:translate(-50%,-50%); animation:battle-fatigue-hit 1.8s cubic-bezier(.2,.8,.25,1) both; }
+.battle-fatigue-icon { color:#ff8b79; font-size:20px; line-height:1; text-shadow:0 0 12px rgba(255,74,57,.8); }
+.battle-fatigue-animation strong { color:#ff7768; font-size:27px; line-height:1; font-weight:950; text-shadow:0 0 14px rgba(255,65,52,.65); }
+.battle-fatigue-animation small { color:#ffd2c9; font-size:8px; font-weight:900; letter-spacing:.12em; }
+@keyframes battle-fatigue-hit { 0% { opacity:0; transform:translate(-50%,-35%) scale(.55); filter:brightness(1.8); } 18% { opacity:1; transform:translate(-50%,-55%) scale(1.12); } 35% { transform:translate(-50%,-50%) scale(.96); } 72% { opacity:1; transform:translate(-50%,-80%) scale(1); } 100% { opacity:0; transform:translate(-50%,-115%) scale(.92); } }
+@media (prefers-reduced-motion:reduce) { .battle-fatigue-animation { animation-duration:.01ms !important; } }

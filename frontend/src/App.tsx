@@ -23,7 +23,7 @@ type Card = {
   effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>;
 };
 
-type BattleCard = { id: number; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; effects?: Array<{ type?: string; [key: string]: unknown }>; has_defender?: boolean };
+type BattleCard = { id: number; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
 type BattleInfo = {
   lobby_id: string;
   player: { name: string; photo_url: string; health: number };
@@ -43,6 +43,7 @@ type BattleInfo = {
   game_started: boolean;
   both_players_ready: boolean;
   last_burned_card?: (BattleCard & { event_id: number }) | null;
+  last_fatigue_damage?: { damage: number; event_id: number } | null;
   last_attack?: (BattleCard & { event_id: number; attacker_id: string; target_type: 'card' | 'hero'; target_card_id?: number | null }) | null;
 };
 type AuthResponse = { ok: boolean; player: Player };
@@ -161,6 +162,10 @@ export default function App() {
   const [turnSeconds, setTurnSeconds] = useState(60);
   const [drawnCardIds, setDrawnCardIds] = useState<number[]>([]);
   const [burnedCard, setBurnedCard] = useState<BattleCard | null>(null);
+  const [fatigueDamage, setFatigueDamage] = useState<{ damage: number; event_id: number } | null>(null);
+  const fatigueEventRef = useRef<number | null>(null);
+  const handPointerRef = useRef<{ pointerId: number; card: BattleCard; x: number; y: number; canPlay: boolean } | null>(null);
+  const handPressTimerRef = useRef<number | null>(null);
   const burnedEventRef = useRef<number | null>(null);
   const [chargesPulsing, setChargesPulsing] = useState(false);
   const previousBattleRef = useRef<BattleInfo | null>(null);
@@ -616,6 +621,12 @@ export default function App() {
         setDrawnCardIds(added);
         window.setTimeout(() => setDrawnCardIds([]), 1150);
       }
+      const fatigue = battleInfo.last_fatigue_damage;
+      if (fatigue?.event_id && fatigue.event_id !== fatigueEventRef.current) {
+        fatigueEventRef.current = fatigue.event_id;
+        setFatigueDamage(fatigue);
+        window.setTimeout(() => setFatigueDamage((current) => current?.event_id === fatigue.event_id ? null : current), 1900);
+      }
       const burn = battleInfo.last_burned_card;
       if (burn?.event_id && burn.event_id !== burnedEventRef.current) {
         burnedEventRef.current = burn.event_id;
@@ -855,7 +866,7 @@ export default function App() {
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
                 {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${attackTarget?.type === 'card' && attackTarget.id === card.id ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.id} key={card.id}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} />{card.has_defender && <span className="battle-card-effect-badge">🛡 ЗАЩИТНИК</span>}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} />{getCardAbilityDescriptions(card.effects).map((ability, abilityIndex) => <span className="battle-card-effect-badge" style={{ top: `${4 + abilityIndex * 17}px` }} key={`${card.id}-${ability.name}`}>{ability.name === 'При розыгрыше' ? '▶ ВЗЯТЬ КАРТУ' : `${ability.icon} ${ability.name.toLocaleUpperCase('ru-RU')}`}</span>)}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
               </div>
             </div>
@@ -867,7 +878,7 @@ export default function App() {
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
                 {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingCardId === card.id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} key={card.id} onPointerDown={(event) => { if (battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingCardId === null && !attackAnimating) { event.preventDefault(); setPreviewCard(null); setAttackingCardId(card.id); setDragPosition({ x: event.clientX, y: event.clientY }); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы атаковать картой ${card.title}`}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} />{card.has_defender && <span className="battle-card-effect-badge">🛡 ЗАЩИТНИК</span>}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} />{getCardAbilityDescriptions(card.effects).map((ability, abilityIndex) => <span className="battle-card-effect-badge" style={{ top: `${4 + abilityIndex * 17}px` }} key={`${card.id}-${ability.name}`}>{ability.name === 'При розыгрыше' ? '▶ ВЗЯТЬ КАРТУ' : `${ability.icon} ${ability.name.toLocaleUpperCase('ru-RU')}`}</span>)}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}
               </div>
@@ -878,10 +889,41 @@ export default function App() {
                     className={`battle-hand-card${drawnCardIds.includes(card.id) ? ' battle-card-draw-in' : ''}${draggingCardId === card.id ? ' is-being-dragged' : ''}`} key={card.id}
                     style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 54}px)) translateY(38px) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 9}deg)` } as CSSProperties}
                     onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }}
-                    onPointerLeave={() => setPreviewCard(null)}
-                    onPointerDown={(event) => { if (battleInfo.game_started && battleInfo.is_my_turn && battleInfo.charges >= card.value && battleInfo.played_cards.length < 3 && !playingCard) { event.preventDefault(); setPreviewCard(null); setDraggingCardId(card.id); setDragPosition({ x: event.clientX, y: event.clientY }); } else if (event.pointerType !== 'mouse') setPreviewCard(card); }}
-                    onPointerUp={() => setPreviewCard(null)}
-                    onPointerCancel={() => setPreviewCard(null)}
+                    onPointerLeave={(event) => { if (event.pointerType === 'mouse') setPreviewCard(null); }}
+                    onPointerDown={(event) => {
+                      const canPlay = battleInfo.game_started && battleInfo.is_my_turn && battleInfo.charges >= card.value && battleInfo.played_cards.length < 3 && !playingCard;
+                      if (event.pointerType === 'mouse') {
+                        if (canPlay) { event.preventDefault(); setPreviewCard(null); setDraggingCardId(card.id); setDragPosition({ x: event.clientX, y: event.clientY }); }
+                        return;
+                      }
+                      event.preventDefault();
+                      if (handPressTimerRef.current !== null) window.clearTimeout(handPressTimerRef.current);
+                      handPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canPlay };
+                      handPressTimerRef.current = window.setTimeout(() => {
+                        if (handPointerRef.current?.card.id === card.id) {
+                          handPointerRef.current = null;
+                          setPreviewCard(card);
+                        }
+                        handPressTimerRef.current = null;
+                      }, 380);
+                    }}
+                    onPointerMove={(event) => {
+                      const pending = handPointerRef.current;
+                      if (!pending || pending.pointerId !== event.pointerId) return;
+                      if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > 12) {
+                        if (handPressTimerRef.current !== null) window.clearTimeout(handPressTimerRef.current);
+                        handPressTimerRef.current = null;
+                        handPointerRef.current = null;
+                        if (pending.canPlay) { setPreviewCard(null); setDraggingCardId(card.id); setDragPosition({ x: event.clientX, y: event.clientY }); }
+                      }
+                    }}
+                    onPointerUp={(event) => {
+                      if (handPointerRef.current?.pointerId === event.pointerId) handPointerRef.current = null;
+                      if (handPressTimerRef.current !== null) window.clearTimeout(handPressTimerRef.current);
+                      handPressTimerRef.current = null;
+                      if (previewCard?.id === card.id) window.setTimeout(() => setPreviewCard((current) => current?.id === card.id ? null : current), 2600);
+                    }}
+                    onPointerCancel={() => { handPointerRef.current = null; if (handPressTimerRef.current !== null) window.clearTimeout(handPressTimerRef.current); handPressTimerRef.current = null; }}
                     onContextMenu={(event) => event.preventDefault()}
                     aria-label={`Просмотр карты ${card.title}`}
                   >
@@ -897,6 +939,7 @@ export default function App() {
                           }, 300 * (retries + 1));
                         }
                       }} /> : <div className="battle-card-placeholder">✦</div>}
+                      {getCardAbilityDescriptions(card.effects).map((ability, abilityIndex) => <span className="battle-card-effect-badge" style={{ top: `${4 + abilityIndex * 17}px` }} key={`${card.id}-${ability.name}`}>{ability.name === 'При розыгрыше' ? '▶ ВЗЯТЬ КАРТУ' : `${ability.icon} ${ability.name.toLocaleUpperCase('ru-RU')}`}</span>)}
                       <span className="battle-card-badge battle-card-cost">⚡{card.value}</span>
                     </div>
                   </article>)}
@@ -916,6 +959,7 @@ export default function App() {
           {attackingCardId !== null && dragPosition && (() => { const card = battleInfo.played_cards.find((item) => item.id === attackingCardId); return card ? <><div className="battle-attack-ghost" style={{ left: dragPosition.x, top: dragPosition.y }}><div className="battle-card-art"><img src={card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div></div><div className="battle-attack-instruction">ОТПУСТИТЕ НА ЦЕЛИ ДЛЯ АТАКИ</div></> : null; })()}
           {gameResult && <div className="battle-result-overlay" role="dialog" aria-modal="true"><div className="battle-result-panel"><strong>{gameResult === 'win' ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ'}</strong><button type="button" className="match-primary-button" onClick={() => void finishMatchTest()}>ВЫХОД В ГЛАВНОЕ МЕНЮ</button></div></div>}
           {!battleInfo.game_started && <div className="battle-start-wait" role="status"><div className="battle-start-wait-icon">⚔</div><b>ОЖИДАНИЕ СОПЕРНИКА</b><span>{battleInfo.both_players_ready ? 'Синхронизируем начало матча…' : 'Поле боя загружено. Ждём подключения второго игрока…'}</span><i className="battle-start-wait-dots"><em /><em /><em /></i></div>}
+          {fatigueDamage && <div className="battle-fatigue-animation" key={fatigueDamage.event_id} aria-live="polite"><span className="battle-fatigue-icon">☠</span><strong>−{fatigueDamage.damage}</strong><small>УРОН ОТ УСТАЛОСТИ</small></div>}
           {burnedCard && <div className="battle-burn-animation" key={battleInfo.last_burned_card?.event_id || burnedCard.id} aria-hidden="true">
             <div className="battle-burn-card"><div className="battle-card-art"><img src={burnedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{burnedCard.value}</span><span className="battle-card-badge battle-card-attack">⚔{burnedCard.attack}</span><span className="battle-card-badge battle-card-hp">♥{burnedCard.hp}</span></div></div>
             <span className="battle-burn-label">СЖИГАНИЕ КАРТЫ</span>
@@ -938,6 +982,7 @@ export default function App() {
               <span className="battle-card-badge battle-card-cost">⚡{previewCard.value}</span>
               <span className="battle-card-badge battle-card-attack">⚔{previewCard.attack}</span>
               <span className="battle-card-badge battle-card-hp">♥{previewCard.hp}</span>
+              {getCardAbilityDescriptions(previewCard.effects).map((ability, abilityIndex) => <span className="battle-card-effect-badge" style={{ top: `${4 + abilityIndex * 22}px` }} key={`${previewCard.id}-${ability.name}`}>{ability.name === 'При розыгрыше' ? '▶ ВЗЯТЬ КАРТУ' : `${ability.icon} ${ability.name.toLocaleUpperCase('ru-RU')}`}</span>)}
             </div>
             <b>{previewCard.title}</b>
           </div>}
