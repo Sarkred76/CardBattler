@@ -777,6 +777,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             "id": int(card_id), "title": card["title"], "rarity": card["rarity"],
             "image_url": f"/api/cards/{card_id}/{endpoint}?init_data={auth_query}",
             "value": card.get("value", 0), "attack": card.get("attack", 0), "hp": card.get("hp", 0),
+            "effects": card.get("effects", []),
+            "has_defender": _card_has_effect(card, "defender"),
         })
     def serialize_played_cards(card_ids):
         result = []
@@ -824,6 +826,12 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         burned_cards = serialize_played_cards([own_last_burn["card_id"]])
         if burned_cards:
             last_burn_payload = {**burned_cards[0], "event_id": own_last_burn.get("event_id")}
+    last_fatigue_payload = None
+    if isinstance(own_last_burn, dict) and own_last_burn.get("fatigue_damage") is not None:
+        last_fatigue_payload = {
+            "damage": int(own_last_burn.get("fatigue_damage") or 0),
+            "event_id": own_last_burn.get("event_id"),
+        }
     attack_payload = None
     if isinstance(last_attack, dict) and last_attack.get("attacker_card_id") is not None:
         attacker_cards = serialize_played_cards([last_attack["attacker_card_id"]])
@@ -842,6 +850,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "opponent": {"name": opponent_name, "photo_url": _hero_photo_url(conn, p2_id if is_first else p1_id, init_data, catalogue), "health": int(p2_hero_health if is_first else p1_hero_health), "hand_count": len(opponent_hand or [])},
         "hand": hand, "played_cards": own_played, "opponent_played_cards": opponent_played,
         "last_burned_card": last_burn_payload,
+        "last_fatigue_damage": last_fatigue_payload,
         "last_attack": attack_payload,
         "deck_remaining": len(own_deck or []), "charges": own_charges,
         "max_charges": own_max, "is_my_turn": turn_player_id == user_id,
@@ -1230,9 +1239,11 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                     if is_p1:
                         fatigue1 += 1
                         hp1 -= fatigue1
+                        last_burn = {"fatigue_damage": fatigue1, "event_id": time.time_ns()}
                     else:
                         fatigue2 += 1
                         hp2 -= fatigue2
+                        last_burn = {"fatigue_damage": fatigue2, "event_id": time.time_ns()}
 
             winner_id = (p2 if is_p1 else p1) if (hp1 if is_p1 else hp2) <= 0 else None
             if is_p1:
@@ -1385,9 +1396,11 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
                 if next_is_p1:
                     fatigue1 += 1
                     hp1 -= fatigue1
+                    burn_event = {"fatigue_damage": fatigue1, "event_id": time.time_ns()}
                 else:
                     fatigue2 += 1
                     hp2 -= fatigue2
+                    burn_event = {"fatigue_damage": fatigue2, "event_id": time.time_ns()}
             winner_id = (p2 if next_is_p1 else p1) if (hp1 if next_is_p1 else hp2) <= 0 else None
             if next_is_p1:
                 conn.execute(
