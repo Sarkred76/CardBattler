@@ -1076,3 +1076,13 @@ h1, h2, p { margin-top: 0; }
   70% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
   100% { opacity: 0; transform: translate(-50%, -58%) scale(1.06); }
 }
+
+
+/* New combat ability feedback */
+.battle-acrobat-dodge { animation: battle-acrobat-flip .82s cubic-bezier(.2,.8,.2,1) both; transform-style:preserve-3d; }
+@keyframes battle-acrobat-flip { 0%{transform:rotateY(0) scale(1)} 45%{transform:rotateY(540deg) scale(1.12)} 100%{transform:rotateY(720deg) scale(1)} }
+.battle-transform-trigger .battle-card-badge { animation:battle-transform-number .95s ease-in-out both; }
+@keyframes battle-transform-number { 0%{transform:scale(1) rotateY(0);filter:brightness(1)} 45%{transform:scale(1.35) rotateY(180deg);filter:brightness(1.8)} 100%{transform:scale(1) rotateY(360deg);filter:brightness(1)} }
+.battle-mercenary-trigger::after { content:'⊕'; position:absolute; z-index:12; left:50%; top:45%; width:42px; height:42px; display:grid; place-items:center; border:3px solid #ff3030; border-radius:50%; color:#ff3030; font-size:42px; line-height:1; font-weight:900; text-shadow:0 0 8px #ff1717; box-shadow:0 0 12px rgba(255,20,20,.8), inset 0 0 10px rgba(255,20,20,.4); transform:translate(-50%,-50%); pointer-events:none; animation:battle-mercenary-reticle 1.5s ease-out both; }
+@keyframes battle-mercenary-reticle { 0%{opacity:0;transform:translate(-50%,-50%) scale(1.8)} 18%{opacity:1;transform:translate(-50%,-50%) scale(1)} 78%{opacity:1} 100%{opacity:0;transform:translate(-50%,-50%) scale(.75)} }
+@media (prefers-reduced-motion:reduce) { .battle-acrobat-dodge,.battle-transform-trigger .battle-card-badge,.battle-mercenary-trigger::after { animation-duration:.01ms!important; } }
