@@ -816,6 +816,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             card = cards[0]
             card["attack"] = int(unit.get("attack", card["attack"]))
             card["hp"] = int(unit.get("hp", card["hp"]))
+            card["unit_instance_id"] = str(unit.get("unit_id") or f"own-{len(result)}-{card_id}")
             card["transform_event_id"] = unit.get("transform_event_id")
             card["shield_active"] = bool(unit.get("shield", False))
             card["shield_break_event_id"] = unit.get("shield_break_event_id")
@@ -828,7 +829,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
     own_played = serialize_units(own_units)
     opponent_played = serialize_played_cards(p2_played if is_first else p1_played)
     # Opponent card health is read from the opponent's persistent unit state.
-    for card, unit in zip(opponent_played, opponent_units or []):
+    for index, (card, unit) in enumerate(zip(opponent_played, opponent_units or [])):
+        card["unit_instance_id"] = str(unit.get("unit_id") or f"opponent-{index}-{card['id']}")
         card["attack"] = int(unit.get("attack", card["attack"]))
         card["hp"] = int(unit.get("hp", card["hp"]))
         card["transform_event_id"] = unit.get("transform_event_id")
@@ -855,7 +857,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
                 "attacker_id": str(last_attack.get("attacker_id") or ""),
                 "target_type": str(last_attack.get("target_type") or ""),
                 "target_card_id": last_attack.get("target_card_id"),
-                "shield_break_card_ids": last_attack.get("shield_break_card_ids", []),
+                "shield_break_unit_ids": last_attack.get("shield_break_unit_ids", []),
                 "dodge_card_ids": last_attack.get("dodge_card_ids", []),
                 "mercenary_card_ids": last_attack.get("mercenary_card_ids", []),
             }
@@ -1240,6 +1242,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             current_turn = int(turns1 if is_p1 else turns2)
             units.insert(insert_index, {
                 "card_id": payload.card_id,
+                "unit_id": uuid.uuid4().hex,
                 "hp": max(1, int(card.get("hp") or 1)),
                 "max_hp": max(1, int(card.get("hp") or 1)),
                 "attack": max(0, int(card.get("attack") or 0)),
@@ -1327,6 +1330,10 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
             own_ids = list((played1 if is_p1 else played2) or [])
             enemy_ids = list((played2 if is_p1 else played1) or [])
             turn_no = int(turns1 if is_p1 else turns2)
+            # Every battlefield copy has its own identity, even when card IDs match.
+            for unit in own + enemy:
+                if not unit.get("unit_id"):
+                    unit["unit_id"] = uuid.uuid4().hex
             attacker = next((u for u in own if int(u.get("card_id", 0)) == payload.attacker_card_id), None)
             if not attacker:
                 raise HTTPException(status_code=409, detail="Атакующая карта не найдена.")
@@ -1349,7 +1356,7 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
             attack_value = max(0, int(attacker.get("attack", catalogue.get(payload.attacker_card_id, {}).get("attack") or 0)))
             attacker["attacked_turn"] = turn_no
             attacker["attack_count"] = previous_attack_count + 1
-            shield_break_ids = []
+            shield_break_unit_ids = []
             dodge_card_ids = []
             mercenary_card_ids = []
 
@@ -1362,7 +1369,7 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                 if unit.get("shield"):
                     unit["shield"] = False
                     unit["shield_break_event_id"] = int(time.time() * 1000)
-                    shield_break_ids.append(int(unit.get("card_id", 0)))
+                    shield_break_unit_ids.append(str(unit["unit_id"]))
                 else:
                     unit["hp"] = int(unit.get("hp", 0)) - damage
 
@@ -1400,7 +1407,7 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                 "attacker_card_id": int(payload.attacker_card_id),
                 "target_type": payload.target_type,
                 "target_card_id": int(payload.target_card_id) if payload.target_type == "card" and payload.target_card_id is not None else None,
-                "shield_break_card_ids": shield_break_ids,
+                "shield_break_unit_ids": shield_break_unit_ids,
                 "dodge_card_ids": dodge_card_ids,
                 "mercenary_card_ids": mercenary_card_ids,
             }
@@ -1459,10 +1466,12 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             transform_event_id = time.time_ns()
             for unit in next_units:
                 if _unit_has_effect(unit, {item["id"]: item for item in read_card_catalogue()}, "transformation"):
-                    base_attack = int(unit.get("attack", 0))
-                    base_health = int(unit.get("max_hp", unit.get("hp", 0)))
-                    unit["attack"] = base_health
-                    unit["max_hp"] = max(1, base_attack)
+                    # Swap the current attack and current health. Do not use max_hp:
+                    # damage received during combat must affect the next transformation.
+                    current_attack = int(unit.get("attack", 0))
+                    current_health = int(unit.get("hp", unit.get("max_hp", 0)))
+                    unit["attack"] = max(0, current_health)
+                    unit["max_hp"] = max(1, current_attack)
                     unit["hp"] = unit["max_hp"]
                     unit["transform_event_id"] = transform_event_id
             burn_event = None
