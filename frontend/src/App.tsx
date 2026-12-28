@@ -1143,7 +1143,7 @@ export default function App() {
               <div className="card-stat-badge card-stat-attack"><span>⚔</span><b>{selectedCard.attack}</b></div>
               <div className="card-stat-badge card-stat-health"><span>♥</span><b>{selectedCard.hp}</b></div>
               {getCardAbilityDescriptions(selectedCard.effects).map((ability) => (
-                <span className="card-modal-ability-badge" key={`${selectedCard.id}-${ability.name}`}>{ability.icon} {ability.name.toLocaleUpperCase('ru-RU')}</span>
+                <span className="card-modal-ability-badge" key={`${selectedCard.id}-${ability.name}`}>{ability.name === 'При розыгрыше' ? '▶ ВОЗЬМИТЕ КАРТУ' : `${ability.icon} ${ability.name.toLocaleUpperCase('ru-RU')}`}</span>
               ))}
             </div>
             <h2 className="card-modal-title">{selectedCard.title}</h2>
