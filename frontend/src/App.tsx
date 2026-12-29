@@ -958,26 +958,24 @@ export default function App() {
           {!heroLoading && !heroError && <>
             {heroNotice && <p className="hero-notice">{heroNotice}</p>}
             <div className="cards-grid hero-cards-grid">
-              <article className="collection-card-item owned hero-card-item hero-base-card">
-                <button className="card-artwork card-artwork-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)} aria-label="Выбрать DC PD Officer героем">
+              <article className="collection-card-item owned hero-card-item hero-base-card card-expandable">
+                <button className="card-artwork card-artwork-button" type="button" onClick={() => setSelectedCard({ id: -1, title: 'DC PD Officer', rarity: 'Default', media_type: 'image', image_url: '/heroes/dc-pd-officer.png', count: 1 })} aria-label="Подробно рассмотреть DC PD Officer">
                   <img src="/heroes/dc-pd-officer.png" alt="DC PD Officer" loading="lazy" decoding="async" />
                 </button>
                 <div className="card-title" title="DC PD Officer">DC PD Officer</div>
-                <div className="card-rarity">БАЗОВЫЙ ГЕРОЙ</div>
-                <div className="card-quantity">Доступен каждому игроку</div>
-                <button className="hero-choose-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)}>{selectedHeroId === null ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героем'}</button>
+                <div className="card-rarity">Default</div>
+                <button className="hero-choose-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)}>{selectedHeroId === null ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героя'}</button>
               </article>
             </div>
             {heroCards.length === 0 ? <div className="empty-collection">У вас пока нет карт с отметкой героя. Полученные карты появятся здесь.</div> : <div className="cards-grid hero-cards-grid">
-              {heroPageCards.map((card) => <article className="collection-card-item owned hero-card-item" key={card.id}>
-                <button className="card-artwork card-artwork-button" type="button" disabled={heroSaving || !card.image_url || selectedHeroId === card.id} onClick={() => void chooseHero(card.id)} aria-label={`Выбрать ${card.title} героем`}>
+              {heroPageCards.map((card) => <article className="collection-card-item owned hero-card-item card-expandable" key={card.id}>
+                <button className="card-artwork card-artwork-button" type="button" disabled={!card.image_url} onClick={() => setSelectedCard(card)} aria-label={`Подробно рассмотреть ${card.title}`}>
                   {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" decoding="async" /> : <span className="card-unavailable">Недоступно</span>}
                   <span className="card-id">#{card.id}</span>
                 </button>
                 <div className="card-title" title={card.title}>{card.title}</div>
                 <div className="card-rarity">LIMITED</div>
-                <div className="card-quantity">У вас: <b>{card.count} шт.</b></div>
-                <button className="hero-choose-button" type="button" disabled={heroSaving || !card.image_url || selectedHeroId === card.id} onClick={() => void chooseHero(card.id)}>{selectedHeroId === card.id ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героем'}</button>
+                <button className="hero-choose-button" type="button" disabled={heroSaving || !card.image_url || selectedHeroId === card.id} onClick={() => void chooseHero(card.id)}>{selectedHeroId === card.id ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героя'}</button>
               </article>)}
             </div>}
             {heroCards.length > PAGE_SIZE && <div className="collection-pagination">
@@ -1217,7 +1215,6 @@ export default function App() {
                         </button>
                         <div className="card-title" title={card.title}>{card.title}</div>
                         <div className="card-rarity">{card.rarity}</div>
-                        <div className="card-quantity">У вас: <b>{card.count} шт.</b></div>
                         {card.count > 0 && card.stats_available && !card.unavailable && card.rarity.toLowerCase() !== 'highlight' && (
                           <div className="card-deck-controls">
                             <span>В колоде: {deckCountFor(card.id)}/1</span>
@@ -1298,9 +1295,9 @@ export default function App() {
               {selectedCard.media_type === 'animation' && (selectedCard.image_url.startsWith('/api/cards/') || /\.(mp4|webm|mov)(\?|$)/i.test(selectedCard.image_url)) ? (
                 <video src={selectedCard.image_url} autoPlay muted loop playsInline />
               ) : <img src={selectedCard.image_url} alt={selectedCard.title} />}
-              <div className="card-stat-badge card-stat-cost"><span>⚡</span><b>{selectedCard.value}</b></div>
-              <div className="card-stat-badge card-stat-attack"><span>⚔</span><b>{selectedCard.attack}</b></div>
-              <div className="card-stat-badge card-stat-health"><span>♥</span><b>{selectedCard.hp}</b></div>
+              {selectedCard.value !== undefined && <div className="card-stat-badge card-stat-cost"><span>⚡</span><b>{selectedCard.value}</b></div>}
+              {selectedCard.attack !== undefined && <div className="card-stat-badge card-stat-attack"><span>⚔</span><b>{selectedCard.attack}</b></div>}
+              {selectedCard.hp !== undefined && <div className="card-stat-badge card-stat-health"><span>♥</span><b>{selectedCard.hp}</b></div>}
               {getCardAbilityDescriptions(selectedCard.effects).map((ability) => (
                 <span className="card-modal-ability-badge" key={`${selectedCard.id}-${ability.name}`}>{ability.name === 'При розыгрыше' ? '▶ ВОЗЬМИТЕ КАРТУ' : ability.badge}</span>
               ))}
