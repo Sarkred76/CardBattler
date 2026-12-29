@@ -1756,3 +1756,28 @@ h1, h2, p { margin-top: 0; }
 .card-modal-ability-panel { margin-top: 0; }
 .card-modal-ability-row b { text-transform: none; letter-spacing: 0; }
 .card-modal-ability-row { gap: 4px; }
+
+
+/* Detailed card: portrait/name section followed by a compact ability strip.
+   The former empty lower panel is removed; abilities live inside the card. */
+.card-modal { padding:22px 18px 18px; }
+.card-modal-artwork { aspect-ratio:3 / 4.25; overflow:visible; position:relative; }
+.card-modal-artwork img, .card-modal-artwork video { top:4% !important; height:52% !important; }
+.card-modal-artwork::after { top:75% !important; }
+.card-modal-artwork .card-modal-title { top:59% !important; font-size:clamp(15px, 4vw, 20px) !important; margin:0; }
+.card-modal-ability-panel { position:absolute; left:0; right:0; bottom:0; width:100%; min-height:25%; box-sizing:border-box; display:flex; flex-wrap:wrap; align-content:center; justify-content:center; align-items:center; gap:7px; margin:0; padding:12px 12px 10px; border:0; border-radius:0 0 10px 10px; background:transparent; color:#f1e7d4; text-align:center; }
+.card-modal-ability-row { display:inline-flex; flex:0 1 auto; flex-direction:row; align-items:center; justify-content:center; gap:0; padding:7px 11px; border:1px solid rgba(215,184,117,.75); border-radius:8px; background:rgba(16,23,34,.78); box-shadow:inset 0 0 10px rgba(255,255,255,.035), 0 2px 8px rgba(0,0,0,.2); }
+.card-modal-ability-row b { color:#f0e7d6; font-size:clamp(11px, 3vw, 14px); font-weight:800; letter-spacing:0; text-transform:none; white-space:normal; line-height:1.2; }
+.card-modal-ability-row span { display:none !important; }
+.card-modal-no-ability { color:#aeb8c8; font-size:12px; }
+.card-modal-ability-row.ability-defender, .card-modal-ability-row.ability-shield { border-color:rgba(113,194,235,.9); background:rgba(28,92,128,.3); }
+.card-modal-ability-row.ability-double_attack, .card-modal-ability-row.ability-mercenary { border-color:rgba(226,104,104,.9); background:rgba(126,38,47,.3); }
+.card-modal-ability-row.ability-acrobat, .card-modal-ability-row.ability-transformation { border-color:rgba(181,133,235,.9); background:rgba(88,52,133,.3); }
+.card-modal-ability-row.ability-venom, .card-modal-ability-row.ability-regeneration { border-color:rgba(101,207,145,.9); background:rgba(34,105,68,.3); }
+.card-modal-ability-row.ability-discharge, .card-modal-ability-row.ability-on_play_draw, .card-modal-ability-row.ability-on_play_extra_charge, .card-modal-ability-row.ability-grant_ally_shield, .card-modal-ability-row.ability-summon { border-color:rgba(231,190,92,.95); background:rgba(122,88,31,.3); }
+@media (max-width:480px) {
+  .card-modal { width:min(88vw,430px); padding:16px 12px 14px; }
+  .card-modal-artwork { width:100%; }
+  .card-modal-ability-panel { gap:5px; padding:9px 8px 8px; }
+  .card-modal-ability-row { padding:6px 8px; }
+}

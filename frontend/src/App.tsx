@@ -132,13 +132,14 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         regeneration: 'В начале вашего хода восстанавливает 1 здоровье.',
       };
       return {
+        type,
         name: type === 'on_play_draw' ? 'Возьмите карту' : name,
         icon: definition?.icon || '✦',
         description: shortDescriptions[type] || String(effect.description || definition?.description || ''),
         badge,
       };
     })
-    .filter((item): item is { name: string; icon: string; description: string; badge: string } => item !== null);
+    .filter((item): item is { type: string; name: string; icon: string; description: string; badge: string } => item !== null);
 }
 
 // Warm the browser cache for the opening hand before the battlefield is shown.
@@ -1322,11 +1323,11 @@ export default function App() {
               {selectedCard.attack !== undefined && <div className="card-stat-badge card-stat-attack"><span>⚔</span><b>{selectedCard.attack}</b></div>}
               {selectedCard.hp !== undefined && <div className="card-stat-badge card-stat-health"><span>♥</span><b>{selectedCard.hp}</b></div>}
               <h2 className="card-modal-title">{selectedCard.title}</h2>
-            </div>
-            <div className="card-modal-ability-panel">
-              {getCardAbilityDescriptions(selectedCard.effects).length > 0 ? getCardAbilityDescriptions(selectedCard.effects).map((ability) => (
-                <div className="card-modal-ability-row" key={`${selectedCard.id}-${ability.name}`}><b>{ability.icon} {ability.name}</b><span>{ability.description}</span></div>
-              )) : <span className="card-modal-no-ability">Нет способностей</span>}
+              <div className="card-modal-ability-panel">
+                {getCardAbilityDescriptions(selectedCard.effects).length > 0 ? getCardAbilityDescriptions(selectedCard.effects).map((ability) => (
+                  <div className={`card-modal-ability-row ability-${ability.type}`} key={`${selectedCard.id}-${ability.name}`}><b>{ability.icon} {ability.name}</b></div>
+                )) : <span className="card-modal-no-ability">Нет способностей</span>}
+              </div>
             </div>
           </section>
         </div>
