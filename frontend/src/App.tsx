@@ -92,7 +92,7 @@ function toBattleLocalPointer(clientX: number, clientY: number) {
   return { x: clientY, y: window.innerWidth - clientX };
 }
 
-const COLLECTION_PAGE_SIZE = 8;
+const COLLECTION_PAGE_SIZE = 4;
 const HERO_PAGE_SIZE = 3;
 const DICTIONARY_PAGE_SIZE = 3;
 const RARITY_ORDER = [
@@ -224,6 +224,7 @@ export default function App() {
   const [collectionError, setCollectionError] = useState('');
   const [page, setPage] = useState(0);
   const [sortMode, setSortMode] = useState<'id' | 'rarity-asc' | 'rarity-desc'>('id');
+  const [sortModalOpen, setSortModalOpen] = useState(false);
   const [rarityFilter, setRarityFilter] = useState('Все редкости');
   const [onlyDeckEligible, setOnlyDeckEligible] = useState(false);
   const [selectedCard, setSelectedCard] = useState<Card | null>(null);
@@ -1318,46 +1319,17 @@ export default function App() {
           {collectionError && <div className="collection-message collection-error">{collectionError}<button type="button" onClick={openCollection}>Повторить</button></div>}
           {!collectionLoading && !collectionError && (
             <div className="collection-layout">
-              <aside className="collection-sidebar">
-                <div className="filter-title">СОРТИРОВКА</div>
-                <label className="filter-label" htmlFor="sort-cards">Порядок</label>
-                <select id="sort-cards" value={sortMode} onChange={(event) => { setSortMode(event.target.value as typeof sortMode); setPage(0); }}>
-                  <option value="id">По ID карточки</option><option value="rarity-asc">По редкости ↑</option><option value="rarity-desc">По редкости ↓</option>
-                </select>
-                <label className="filter-label" htmlFor="rarity-filter">Редкость</label>
-                <select id="rarity-filter" value={rarityFilter} onChange={(event) => { setRarityFilter(event.target.value); setPage(0); }}>
-                  <option>Все редкости</option>{rarities.map((rarity) => <option key={rarity}>{rarity}</option>)}
-                </select>
-                <label className="deck-eligible-toggle">
-                  <span className="deck-eligible-copy"><b>Только доступные</b><small>Есть у вас и подходят для колоды</small></span>
-                  <input type="checkbox" checked={onlyDeckEligible} onChange={(event) => { setOnlyDeckEligible(event.target.checked); setPage(0); }} aria-label="Показывать только карты, доступные для добавления в колоду" />
-                  <span className="deck-eligible-switch" aria-hidden="true" />
-                </label>
-                <div className="collection-total"><span>В каталоге</span><b>{visibleCards.length}</b><span>карточек</span></div>
-                <div className="deck-builder">
-                  <div className="deck-builder-heading"><span>МОЯ КОЛОДА</span><b>{deckIds.length}/15</b></div>
-                  <div className="deck-progress"><span style={{ width: `${Math.min(100, deckIds.length / 15 * 100)}%` }} /></div>
-                  <div className="deck-slots">
-                    {Array.from({ length: 15 }, (_, index) => {
-                      const cardId = deckIds[index];
-                      const deckCard = cards.find((item) => item.id === cardId);
-                      return <div className={`deck-slot ${cardId !== undefined ? 'filled' : ''}`} key={index}>
-                        <span className="deck-slot-number">{index + 1}.</span>
-                        <span className="deck-slot-name">{deckCard ? deckCard.title : 'Пустой слот'}</span>
-                        {cardId !== undefined && <button type="button" onClick={() => removeDeckCard(index)} aria-label={`Убрать ${deckCard?.title || 'карту'}`}>×</button>}
-                      </div>;
-                    })}
-                  </div>
-                  <button className="deck-save-button" type="button" disabled={deckIds.length !== 15 || deckSaving} onClick={saveDeck}>{deckSaving ? 'Сохраняем…' : 'Сохранить колоду'}</button>
-                  {deckNotice && <p className="deck-notice">{deckNotice}</p>}
-                </div>
-              </aside>
-
               <div className="collection-content">
+                <div className="collection-content-toolbar">
+                  <div className="collection-total"><span>В архиве</span><b>{visibleCards.length}</b><span>карточек</span></div>
+                  <button className="collection-sort-button" type="button" onClick={() => setSortModalOpen(true)}>
+                    <span aria-hidden="true">☷</span> Сортировка
+                  </button>
+                </div>
                 {visibleCards.length === 0 ? <div className="empty-collection">Нет карт, подходящих под выбранные фильтры.</div> : (
-                  <div className="cards-grid">
+                  <div className="cards-grid collection-list-grid">
                     {pageCards.map((card) => (
-                      <article className={`collection-card-item ${card.count === 0 ? 'not-owned' : 'owned'} ${card.stats_available && !card.unavailable ? 'card-expandable' : ''}`} key={card.id}>
+                      <article className={`collection-card-item collection-list-item ${card.count === 0 ? 'not-owned' : 'owned'} ${card.stats_available && !card.unavailable ? 'card-expandable' : ''}`} key={card.id}>
                         <button
                           className="card-artwork card-artwork-button"
                           type="button"
@@ -1372,14 +1344,16 @@ export default function App() {
                           ) : <img src={card.image_url} alt={card.title} loading="lazy" decoding="async" />) : <span className="card-unavailable">Недоступно</span>}
                           <span className="card-id">#{card.id}</span>
                         </button>
-                        <div className="card-title" title={card.title}>{card.title}</div>
-                        <div className="card-rarity">{card.rarity}</div>
-                        {card.count > 0 && card.stats_available && !card.unavailable && card.rarity.toLowerCase() !== 'highlight' && (
+                        <div className="collection-card-copy">
+                          <div className="card-title" title={card.title}>{card.title}</div>
+                          <div className="card-rarity">{card.rarity}</div>
+                        </div>
+                        {card.count > 0 && card.stats_available && !card.unavailable && card.rarity.toLowerCase() !== 'highlight' ? (
                           <div className="card-deck-controls">
                             <span>В колоде: {deckCountFor(card.id)}/1</span>
                             <button type="button" disabled={deckIds.length >= 15 || deckCountFor(card.id) >= 1} onClick={() => addCardToDeck(card)} aria-label={`Добавить ${card.title} в колоду`}>+</button>
                           </div>
-                        )}
+                        ) : <div className="collection-card-status">{card.count > 0 ? `В архиве: ${card.count}` : 'Не получена'}</div>}
                       </article>
                     ))}
                   </div>
@@ -1390,9 +1364,55 @@ export default function App() {
                   <button type="button" onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))} disabled={page >= pageCount - 1 || visibleCards.length === 0} aria-label="Следующая страница">→</button>
                 </div>
               </div>
+
+              <aside className="collection-sidebar">
+                <div className="deck-builder">
+                  <div className="deck-builder-heading"><span>МОЯ КОЛОДА</span><b>{deckIds.length}/15</b></div>
+                  <div className="deck-progress"><span style={{ width: `${Math.min(100, deckIds.length / 15 * 100)}%` }} /></div>
+                  <div className="deck-slots">
+                    {Array.from({ length: 15 }, (_, index) => {
+                      const cardId = deckIds[index];
+                      const deckCard = cards.find((item) => item.id === cardId);
+                      return <div className={`deck-slot ${cardId !== undefined ? 'filled' : ''}`} key={index}>
+                        <span className="deck-slot-number">{index + 1}.</span>
+                        <span className="deck-slot-name" title={deckCard?.title || 'Пустой слот'}>{deckCard ? deckCard.title : 'Пустой слот'}</span>
+                        {cardId !== undefined && <button type="button" onClick={() => removeDeckCard(index)} aria-label={`Убрать ${deckCard?.title || 'карту'}`}>×</button>}
+                      </div>;
+                    })}
+                  </div>
+                  <button className="deck-save-button" type="button" disabled={deckIds.length !== 15 || deckSaving} onClick={saveDeck}>{deckSaving ? 'Сохраняем…' : 'Сохранить колоду'}</button>
+                  {deckNotice && <p className="deck-notice">{deckNotice}</p>}
+                </div>
+              </aside>
             </div>
           )}
         </section>
+      )}
+
+      {sortModalOpen && view === 'collection' && (
+        <div className="sort-modal-backdrop" role="presentation" onClick={() => setSortModalOpen(false)}>
+          <section className="sort-modal" role="dialog" aria-modal="true" aria-label="Настройки сортировки" onClick={(event) => event.stopPropagation()}>
+            <button className="sort-modal-close" type="button" onClick={() => setSortModalOpen(false)} aria-label="Закрыть">×</button>
+            <p className="eyebrow">АРХИВ КОЛЛЕКЦИОНЕРА</p>
+            <h2>Сортировка и фильтры</h2>
+            <label className="sort-modal-field" htmlFor="sort-cards">Порядок карточек
+              <select id="sort-cards" value={sortMode} onChange={(event) => { setSortMode(event.target.value as typeof sortMode); setPage(0); }}>
+                <option value="id">По ID карточки</option><option value="rarity-asc">По редкости ↑</option><option value="rarity-desc">По редкости ↓</option>
+              </select>
+            </label>
+            <label className="sort-modal-field" htmlFor="rarity-filter">Редкость
+              <select id="rarity-filter" value={rarityFilter} onChange={(event) => { setRarityFilter(event.target.value); setPage(0); }}>
+                <option>Все редкости</option>{rarities.map((rarity) => <option key={rarity}>{rarity}</option>)}
+              </select>
+            </label>
+            <label className="deck-eligible-toggle sort-modal-toggle">
+              <span className="deck-eligible-copy"><b>Только доступные</b><small>Есть у вас и подходят для колоды</small></span>
+              <input type="checkbox" checked={onlyDeckEligible} onChange={(event) => { setOnlyDeckEligible(event.target.checked); setPage(0); }} aria-label="Показывать только карты, доступные для добавления в колоду" />
+              <span className="deck-eligible-switch" aria-hidden="true" />
+            </label>
+            <button className="sort-modal-apply" type="button" onClick={() => setSortModalOpen(false)}>Применить</button>
+          </section>
+        </div>
       )}
 
       {searchOpen && (
