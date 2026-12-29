@@ -76,6 +76,11 @@ const ABILITY_DICTIONARY = [
     timing: 'Срабатывает один раз сразу после того, как карта разыграна и помещена на поле боя.',
   },
   {
+    type: 'on_play_extra_charge', name: 'Заряд на следующий ход', icon: '▶',
+    description: 'При розыгрыше карты в следующий ваш ход вы получите на 1 текущий заряд больше. Максимальное количество зарядов не увеличивается. Избыток заряда действует только один ход: например, 4/3, а на следующем ходу снова 4/4. При максимуме может быть 6/5, затем снова 5/5.',
+    timing: 'Срабатывает один раз при розыгрыше карты; бонус применяется в начале вашего следующего хода.',
+  },
+  {
     type: 'grant_ally_shield', name: 'Щит союзнику', icon: '▶',
     description: 'При розыгрыше карты выберите союзную карту на поле. Выбранная карта получает Щит, который поглощает первый полученный урон.',
     timing: 'Срабатывает один раз при розыгрыше. Можно выбрать уже стоящую союзную карту или саму разыгрываемую карту.',
@@ -91,6 +96,8 @@ const ABILITY_DICTIONARY = [
   { type: 'acrobat', name: 'Акробат', icon: '🤸', description: 'При каждом получении урона имеет 33% шанс полностью уклониться от него.', timing: 'Проверяется отдельно при каждом получении урона.' },
   { type: 'transformation', name: 'Трансформация', icon: '🔄', description: 'В начале каждого своего хода меняет местами атаку и текущее здоровье.', timing: 'Срабатывает в начале каждого вашего хода.' },
   { type: 'mercenary', name: 'Наёмник', icon: '🎯', description: 'Если эта карта уничтожает вражескую карту, получает +1 к атаке и +1 к здоровью.', timing: 'Срабатывает каждый раз, когда эта карта добивает другую карту.' },
+  { type: 'venom', name: 'Веном', icon: '☠', description: 'В начале каждого вашего хода эта карта получает +2 к атаке. Бонусы накапливаются и сохраняются до конца боя.', timing: 'Срабатывает в начале каждого вашего хода, пока карта находится на поле.' },
+  { type: 'regeneration', name: 'Регенерация', icon: '♻', description: 'В начале каждого вашего хода восстанавливает 1 здоровье, если оно ниже максимального. Здоровье не может стать выше максимального.', timing: 'Срабатывает в начале каждого вашего хода, пока карта находится на поле.' },
 ];
 
 function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>) {
@@ -106,6 +113,7 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         : (definition?.name || String(effect.type));
       let badge = `${definition?.icon || '✦'} ${name.toLocaleUpperCase('ru-RU')}`;
       if (type === 'on_play_draw') badge = '▶ ВЗЯТЬ КАРТУ';
+      else if (type === 'on_play_extra_charge') badge = '▶ +1 ЗАРЯД В СЛЕДУЮЩИЙ ХОД';
       else if (type === 'grant_ally_shield') badge = '▶ ЩИТ СОЮЗНИКУ';
       else if (type === 'summon') badge = `▶ ПРИЗЫВ: ${String(effect.summon_card_title || (effect.card_id ? `#${effect.card_id}` : 'НЕ НАСТРОЕН')).toLocaleUpperCase('ru-RU')}`;
       return {
