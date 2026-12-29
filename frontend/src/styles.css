@@ -2352,3 +2352,167 @@ h1, h2, p { margin-top: 0; }
   .ability-dictionary-copy p { font-size:clamp(9px,.95vw,11px); }
   .ability-dictionary-copy small { font-size:clamp(8px,.82vw,9px); }
 }
+
+
+/* Latest collection refinement: six complete portrait cards in a 3 x 2 grid. */
+@media (orientation: landscape) {
+  .collection-layout {
+    grid-template-columns: minmax(0, 1.55fr) minmax(160px, .62fr) !important;
+    grid-template-areas: "cards deck" !important;
+    gap: clamp(7px, 1vw, 13px) !important;
+  }
+
+  .cards-grid.collection-list-grid {
+    display: grid !important;
+    flex: 1 1 auto !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-template-rows: repeat(2, minmax(0, 1fr)) !important;
+    grid-auto-flow: row !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    gap: clamp(4px, .7vh, 8px) clamp(5px, .65vw, 9px) !important;
+    overflow: hidden !important;
+  }
+
+  .collection-list-item {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    gap: 0 !important;
+    padding: clamp(3px, .55vh, 6px) 4px !important;
+    text-align: center !important;
+  }
+
+  .collection-list-item .card-artwork {
+    display: block !important;
+    flex: 0 0 auto !important;
+    align-self: center !important;
+    width: clamp(48px, 11vh, 108px) !important;
+    max-width: 100% !important;
+    height: auto !important;
+    aspect-ratio: 3 / 4 !important;
+    margin: 0 auto !important;
+    background: #141925 !important;
+  }
+
+  .collection-list-item .card-artwork img,
+  .collection-list-item .card-artwork video {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: contain !important;
+  }
+
+  .collection-list-item .card-id { top: 2px !important; left: 2px !important; font-size: 6px !important; }
+
+  .collection-list-item .collection-card-copy {
+    display: flex !important;
+    flex: 0 0 auto !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    margin-top: 3px !important;
+  }
+
+  .collection-list-item .card-title {
+    display: -webkit-box !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    color: #e8e2d6 !important;
+    font-size: clamp(10px, .95vw, 13px) !important;
+    line-height: 1.16 !important;
+    white-space: normal !important;
+    text-overflow: clip !important;
+    overflow-wrap: anywhere !important;
+    -webkit-box-orient: vertical !important;
+    -webkit-line-clamp: 2 !important;
+  }
+
+  .collection-list-item .card-rarity {
+    margin-top: 2px !important;
+    font-size: 7px !important;
+    line-height: 1.1 !important;
+  }
+
+  .collection-list-item .card-deck-controls {
+    display: flex !important;
+    flex: 0 0 auto !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 6px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 3px 0 0 !important;
+    font-size: clamp(7px, .72vw, 9px) !important;
+    white-space: nowrap !important;
+  }
+
+  .collection-list-item .card-deck-controls button {
+    flex: 0 0 20px !important;
+    width: 20px !important;
+    height: 19px !important;
+    font-size: 15px !important;
+  }
+
+  .collection-list-item .collection-card-status {
+    flex: 0 0 auto !important;
+    margin-top: 3px !important;
+    font-size: clamp(7px, .72vw, 9px) !important;
+    line-height: 1.15 !important;
+    white-space: normal !important;
+  }
+
+  /* Keep the deck readable after narrowing its column: one full-width slot per row. */
+  .collection-sidebar .deck-slots {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: repeat(15, minmax(0, 1fr)) !important;
+    grid-auto-rows: auto !important;
+    gap: 2px !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: hidden !important;
+  }
+
+  .collection-sidebar .deck-slot {
+    display: flex !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    gap: 4px !important;
+    padding: 1px 4px !important;
+    font-size: clamp(8px, .82vw, 10px) !important;
+    line-height: 1.15 !important;
+  }
+
+  .collection-sidebar .deck-slot-number { flex: 0 0 16px !important; font-size: 8px !important; }
+  .collection-sidebar .deck-slot-name { flex: 1 1 auto !important; min-width: 0 !important; font-size: inherit !important; }
+  .collection-sidebar .deck-slot button { flex: 0 0 16px !important; width: 16px !important; height: 16px !important; font-size: 12px !important; }
+
+  /* The compact switch uses a smaller, centered knob and matching travel distance. */
+  .deck-eligible-switch {
+    flex: 0 0 24px !important;
+    width: 24px !important;
+    height: 14px !important;
+    box-sizing: border-box !important;
+  }
+  .deck-eligible-switch::after {
+    top: 2px !important;
+    left: 2px !important;
+    width: 8px !important;
+    height: 8px !important;
+    transform: translateX(0) !important;
+  }
+  .deck-eligible-toggle input:checked + .deck-eligible-switch::after {
+    transform: translateX(10px) !important;
+  }
+}

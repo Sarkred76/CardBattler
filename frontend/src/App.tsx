@@ -92,7 +92,7 @@ function toBattleLocalPointer(clientX: number, clientY: number) {
   return { x: clientY, y: window.innerWidth - clientX };
 }
 
-const COLLECTION_PAGE_SIZE = 4;
+const COLLECTION_PAGE_SIZE = 6;
 const HERO_PAGE_SIZE = 3;
 const DICTIONARY_PAGE_SIZE = 3;
 const RARITY_ORDER = [
@@ -1048,7 +1048,6 @@ export default function App() {
             <div className="welcome-copy">
               <p className="eyebrow"><span className="eyebrow-line" /> ТВОЯ СЛЕДУЮЩАЯ БИТВА НАЧИНАЕТСЯ ЗДЕСЬ</p>
               <h1>Добро пожаловать,<br /><span>{screen.player.first_name}</span></h1>
-              <p className="welcome-subtitle">Собери колоду. Найди соперника. Докажи, что ты достоин арены.</p>
               <div className="player-chip"><span className="player-chip-icon">♜</span><span>ПРОФИЛЬ КОЛЛЕКЦИОНЕРА</span><b>ПОДКЛЮЧЁН</b></div>
             </div>
             <div className="hero-art" aria-hidden="true">
@@ -1058,7 +1057,7 @@ export default function App() {
             </div>
           </section>
           <section className="menu-section">
-            <div className="section-heading"><div><p className="eyebrow">ВЫБЕРИ СВОЙ ПУТЬ</p><h2>Главное меню</h2></div><div className="home-heading-meta"><div className="online-indicator"><span /> <b>{onlineCount}</b> ОНЛАЙН</div><span className="chapter-label">ГЛАВА I · НАЧАЛО</span></div></div>
+            <div className="section-heading"><div><h2>Главное меню</h2></div><div className="home-heading-meta"><div className="online-indicator"><span /> <b>{onlineCount}</b> ОНЛАЙН</div></div></div>
             <div className="menu-grid">
               <button className="menu-card battle-card active-menu-card" type="button" onClick={startGameSearch}>
                 <span className="menu-icon battle-icon">⚔</span><span className="menu-card-copy"><span className="menu-card-title">Поиск игры</span><span className="menu-card-description">Найди достойного противника</span></span><span className="menu-arrow">↗</span>
