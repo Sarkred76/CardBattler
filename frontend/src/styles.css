@@ -1673,3 +1673,59 @@ h1, h2, p { margin-top: 0; }
 
 /* Hero tab selection button polish */
 .hero-choose-button { display: block; width: 100%; min-height: 31px; margin-top: 8px; padding: 6px 5px; border: 1px solid rgba(215,184,117,.58); border-radius: 4px; color: #f0dfbd; background: linear-gradient(135deg, rgba(215,184,117,.16), rgba(151,116,62,.13)); font-size: 9px; font-weight: 700; line-height: 1.2; letter-spacing: .035em; cursor: pointer; transition: border-color .18s ease, background .18s ease, transform .18s ease; }
+
+/* === Card display modes and detailed card frame === */
+.battle-hand-card .battle-card-badge:not(.battle-card-cost) { display:flex !important; }
+.battle-hand-card .battle-card-effect-badge,
+.battle-table-card .battle-card-effect-badge,
+.battle-card-preview .battle-card-effect-badge,
+.card-modal-ability-badge { display:none !important; }
+.battle-hand-card .battle-card-attack { left:-9px; bottom:-7px; }
+.battle-hand-card .battle-card-hp { right:-9px; bottom:-7px; }
+.battle-table-card .battle-card-cost { display:none !important; }
+.battle-table-card .battle-card-abilities { display:none !important; }
+
+.card-modal { width:min( min(88vw, 430px), 460px); padding:22px 18px 18px; }
+.card-modal-artwork { width:min(100%, 350px); aspect-ratio:3 / 4.25; overflow:visible; border:2px solid rgba(215,184,117,.8); border-radius:12px; background:linear-gradient(145deg,#293246,#101722); }
+.card-modal-artwork img, .card-modal-artwork video { position:absolute; left:12%; top:8%; width:76%; height:58%; border-radius:50%; object-fit:cover; border:2px solid rgba(215,184,117,.8); box-shadow:0 5px 20px rgba(0,0,0,.4); }
+.card-modal-artwork::after { content:""; position:absolute; left:0; right:0; top:70%; height:1px; background:rgba(215,184,117,.72); }
+.card-modal-artwork .card-stat-badge { width:48px; height:48px; min-width:48px; padding:0; border-radius:50%; font-size:18px; z-index:6; }
+.card-modal-artwork .card-stat-cost { top:-15px; left:-15px; }
+.card-modal-artwork .card-stat-attack { left:-17px; bottom:-17px; }
+.card-modal-artwork .card-stat-health { right:-17px; bottom:-17px; }
+.card-modal-ability-panel { width:min(100%,350px); min-height:68px; margin:0 auto; padding:18px 18px 12px; border:2px solid rgba(215,184,117,.8); border-top:0; border-radius:0 0 12px 12px; background:linear-gradient(160deg,#222b3b,#101722); color:#f1e7d4; text-align:left; }
+.card-modal-ability-row { display:flex; flex-direction:column; gap:5px; padding:4px 0 8px; }
+.card-modal-ability-row b { color:#e7ca8e; font-size:12px; letter-spacing:.04em; text-transform:uppercase; }
+.card-modal-ability-row span,.card-modal-no-ability { color:#e6e9ef; font-size:12px; line-height:1.4; }
+.card-modal-title { margin-top:14px; }
+.card-modal-ability-badge { display:none !important; }
+
+.battle-preview-abilities { width:100%; max-height:28vh; overflow:auto; padding:8px 10px; border:1px solid rgba(215,184,117,.65); border-radius:7px; background:rgba(20,27,40,.96); text-align:left; }
+.battle-preview-abilities:empty { display:none; }
+.battle-preview-abilities div { display:flex; flex-direction:column; gap:3px; padding:3px 0 6px; }
+.battle-preview-abilities b { color:#e7ca8e; font-size:10px; }
+.battle-preview-abilities span { color:#edf0f5; font-size:10px; line-height:1.35; }
+
+/* Compact resource stack: deck above charges, with no captions. */
+.battle-resources { gap:5px; right:1.2%; bottom:1.2%; }
+.battle-charges,.battle-deck-stack { min-width:0; padding:3px 5px; border-radius:7px; }
+.battle-charges { grid-template-columns:auto auto; gap:1px 3px; font-size:12px; }
+.battle-charges > span { font-size:16px !important; }
+.battle-charges b,.battle-deck-stack b { font-size:11px; }
+.battle-deck-stack { min-height:0; display:flex; flex-direction:column; align-items:center; gap:2px; }
+.battle-deck-art { width:25px; height:34px; font-size:12px; border-width:1px; box-shadow:2px 2px 0 #7b6543; }
+.battle-charges small,.battle-deck-stack small { display:none !important; }
+
+/* Turn label sits fully above the center divider; timer/hourglass below it. */
+.battle-turn-controls { top:calc(50% + 8px) !important; right:1.2% !important; gap:3px; }
+.battle-turn-status { position:absolute !important; top:calc(50% - 34px) !important; right:1.2% !important; bottom:auto !important; transform:none !important; max-width:110px; white-space:nowrap; text-align:center; }
+.battle-end-turn-button { width:48px; min-height:43px; padding:2px; }
+.battle-hourglass { font-size:18px; }
+.battle-turn-timer { font-size:10px; }
+
+/* Desktop browsers never rotate the whole game surface. */
+@media (orientation:portrait) and (hover:hover) and (pointer:fine) {
+  .battle-screen { left:0 !important; top:0 !important; width:100vw !important; height:100dvh !important; transform:none !important; transform-origin:center center !important; }
+  .battle-board { min-width:680px; transform:scale(.92); transform-origin:top left; width:108.7%; height:108.7%; }
+}
+.battle-turn-status { position:fixed !important; top:calc(50% - 29px) !important; right:1.2% !important; bottom:auto !important; z-index:26; }

@@ -1009,7 +1009,7 @@ export default function App() {
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
                 {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} />{getCardAbilityDescriptions(card.effects).map((ability, abilityIndex) => <span className="battle-card-effect-badge" style={{ top: `${4 + abilityIndex * 17}px` }} key={`${card.id}-${ability.name}`}>{ability.badge}</span>)}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
               </div>
@@ -1022,7 +1022,7 @@ export default function App() {
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
                 {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { if (battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating) { event.preventDefault(); setPreviewCard(null); setAttackingUnitId(card.unit_instance_id || null); setDragPosition({ x: event.clientX, y: event.clientY }); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы атаковать картой ${card.title}`}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} />{getCardAbilityDescriptions(card.effects).map((ability, abilityIndex) => <span className="battle-card-effect-badge" style={{ top: `${4 + abilityIndex * 17}px` }} key={`${card.id}-${ability.name}`}>{ability.badge}</span>)}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}
@@ -1080,14 +1080,15 @@ export default function App() {
                           }, 300 * (retries + 1));
                         }
                       }} /> : <div className="battle-card-placeholder">✦</div>}
-                      {getCardAbilityDescriptions(card.effects).map((ability, abilityIndex) => <span className="battle-card-effect-badge" style={{ top: `${4 + abilityIndex * 17}px` }} key={`${card.id}-${ability.name}`}>{ability.badge}</span>)}
+                      
                       <span className="battle-card-badge battle-card-cost">⚡{card.value}</span>
+                      <span className="battle-card-badge battle-card-attack">⚔{card.attack}</span>
+                      <span className="battle-card-badge battle-card-hp">♥{card.hp}</span>
                     </div>
-                    <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                   </article>)}
                 </div>
               </div>
-              <div className="battle-resources"><div className={`battle-charges${chargesPulsing ? ' battle-charges-pulse' : ''}`}><span>⚡</span><b>{battleInfo.charges}/{battleInfo.max_charges}</b><small>ЗАРЯДЫ</small></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b><small>КОЛОДА</small></div></div>
+              <div className="battle-resources"><div className={`battle-charges${chargesPulsing ? ' battle-charges-pulse' : ''}`}><span>⚡</span><b>{battleInfo.charges}/{battleInfo.max_charges}</b></div><div className="battle-deck-stack"><div className="battle-deck-art"><span>✦</span></div><b>{battleInfo.deck_remaining}</b></div></div>
             </div>
           </div>
           {draggingCardId !== null && dragPosition && (() => {
@@ -1145,8 +1146,9 @@ export default function App() {
               <span className="battle-card-badge battle-card-cost">⚡{previewCard.value}</span>
               <span className="battle-card-badge battle-card-attack">⚔{previewCard.attack}</span>
               <span className="battle-card-badge battle-card-hp">♥{previewCard.hp}</span>
-              {getCardAbilityDescriptions(previewCard.effects).map((ability, abilityIndex) => <span className="battle-card-effect-badge" style={{ top: `${4 + abilityIndex * 22}px` }} key={`${previewCard.id}-${ability.name}`}>{ability.badge}</span>)}
+
             </div>
+            <div className="battle-preview-abilities">{getCardAbilityDescriptions(previewCard.effects).map((ability) => <div key={`${previewCard.id}-${ability.name}`}><b>{ability.name === 'При розыгрыше' ? '▶ ВОЗЬМИТЕ КАРТУ' : ability.name}</b><span>{ability.description}</span></div>)}</div>
             <b>{previewCard.title}</b>
           </div>}
         </section>
@@ -1304,9 +1306,11 @@ export default function App() {
               {selectedCard.value !== undefined && <div className="card-stat-badge card-stat-cost"><span>⚡</span><b>{selectedCard.value}</b></div>}
               {selectedCard.attack !== undefined && <div className="card-stat-badge card-stat-attack"><span>⚔</span><b>{selectedCard.attack}</b></div>}
               {selectedCard.hp !== undefined && <div className="card-stat-badge card-stat-health"><span>♥</span><b>{selectedCard.hp}</b></div>}
-              {getCardAbilityDescriptions(selectedCard.effects).map((ability) => (
-                <span className="card-modal-ability-badge" key={`${selectedCard.id}-${ability.name}`}>{ability.name === 'При розыгрыше' ? '▶ ВОЗЬМИТЕ КАРТУ' : ability.badge}</span>
-              ))}
+            </div>
+            <div className="card-modal-ability-panel">
+              {getCardAbilityDescriptions(selectedCard.effects).length > 0 ? getCardAbilityDescriptions(selectedCard.effects).map((ability) => (
+                <div className="card-modal-ability-row" key={`${selectedCard.id}-${ability.name}`}><b>{ability.name === 'При розыгрыше' ? '▶ ВОЗЬМИТЕ КАРТУ' : ability.name}</b><span>{ability.description}</span></div>
+              )) : <span className="card-modal-no-ability">Нет способностей</span>}
             </div>
             <h2 className="card-modal-title">{selectedCard.title}</h2>
             <p className="card-modal-rarity">{selectedCard.rarity}</p>
