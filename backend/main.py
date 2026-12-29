@@ -1314,8 +1314,8 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                     raise HTTPException(status_code=409, detail="Для способности «Призыв» не настроена существующая карта с характеристиками. Укажите её через /edit_card [ID] summon_card_id [ID карты].")
 
             required_slots = 2 if summoned_card else 1
-            if len(played) + required_slots > 3:
-                message = "Для розыгрыша карты с призывом нужно два свободных места на поле." if summoned_card else "На вашей стороне уже находятся 3 карты."
+            if len(played) + required_slots > 5:
+                message = "Для розыгрыша карты с призывом нужно два свободных места на поле." if summoned_card else "На вашей стороне уже находятся 5 карт."
                 raise HTTPException(status_code=409, detail=message)
 
             units = list((units1 if is_p1 else units2) or [])
