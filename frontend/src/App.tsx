@@ -265,7 +265,6 @@ export default function App() {
   const [isDesktopClient, setIsDesktopClient] = useState(() => typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 700px)').matches);
   const [landscapeGateVisible, setLandscapeGateVisible] = useState(false);
   const [landscapeGateMessage, setLandscapeGateMessage] = useState('Поверните устройство горизонтально, чтобы продолжить.');
-  const battleFullscreenRequestedRef = useRef(false);
   const [firstTurnNotice, setFirstTurnNotice] = useState('');
   const [turnSubmitting, setTurnSubmitting] = useState(false);
   const [turnSeconds, setTurnSeconds] = useState(60);
