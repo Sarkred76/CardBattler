@@ -2003,3 +2003,161 @@ h1, h2, p { margin-top: 0; }
   .menu-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .collection-screen { width:100%; }
 }
+
+/* ===== Viewport-fit layouts: no vertical page scrolling outside battle ===== */
+@media (orientation: landscape) {
+  html, body, #root { width:100%; height:100%; min-height:0; margin:0; overflow:hidden; }
+  body { min-height:100dvh; overflow:hidden; overscroll-behavior:none; }
+
+  .app-shell:not(:has(.battle-screen)) {
+    display:flex;
+    flex-direction:column;
+    width:100%; max-width:none; height:100dvh; min-height:0; max-height:100dvh;
+    margin:0;
+    padding:max(6px, env(safe-area-inset-top)) clamp(12px, 2vw, 32px) max(6px, env(safe-area-inset-bottom));
+    overflow:hidden !important;
+  }
+  .app-shell:not(:has(.battle-screen)) > .topbar { display:none !important; }
+
+  /* Home: remove the old header, tighten the welcome area and anchor the footer. */
+  .home-screen { display:flex; flex:1 1 auto; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
+  .welcome-section { flex:0 0 clamp(112px, 28vh, 205px); min-height:0; height:auto; padding:clamp(4px, .8vh, 9px) 0; }
+  .welcome-copy { width:62%; }
+  .welcome-copy .eyebrow { margin-bottom:clamp(3px, .7vh, 8px); font-size:clamp(7px, .8vw, 9px); }
+  .welcome-copy h1 { font-size:clamp(22px, 3.9vw, 43px); line-height:1.08; }
+  .welcome-subtitle { max-width:520px; margin:clamp(5px, 1vh, 10px) 0; font-size:clamp(9px, 1vw, 12px); line-height:1.4; }
+  .player-chip { padding:5px 8px; font-size:7px; }
+  .hero-art { top:0; right:clamp(16px, 7vw, 100px); transform:scale(.68); transform-origin:top right; opacity:.72; }
+  .menu-section { flex:0 0 auto; min-height:0; margin:0; }
+  .section-heading { align-items:center; margin-bottom:clamp(6px, 1vh, 11px); }
+  .section-heading .eyebrow { margin-bottom:2px; }
+  .section-heading h2 { font-size:clamp(17px, 2vw, 23px); }
+  .home-heading-meta { display:flex; align-items:center; gap:clamp(10px, 2vw, 24px); }
+  .home-heading-meta .online-indicator { margin:0; font-size:8px; }
+  .chapter-label { font-size:7px; }
+  .menu-grid { grid-template-columns:repeat(4, minmax(0, 1fr)); grid-template-rows:1fr; gap:clamp(6px, 1vw, 14px); }
+  .menu-card { min-height:clamp(64px, 12vh, 94px); height:clamp(64px, 12vh, 94px); padding:clamp(7px, 1vw, 13px); gap:clamp(6px, .8vw, 11px); }
+  .menu-icon { flex-basis:clamp(30px, 3.4vw, 41px); width:clamp(30px, 3.4vw, 41px); height:clamp(30px, 3.4vw, 41px); font-size:clamp(17px, 2vw, 23px); }
+  .menu-card-copy { gap:3px; }
+  .menu-card-title { font-size:clamp(11px, 1.25vw, 15px); }
+  .menu-card-description { font-size:clamp(7px, .75vw, 9px); line-height:1.3; }
+  .footer { flex:none; margin: auto 0 0; padding-top:clamp(5px, 1vh, 10px); font-size:6px; }
+
+  /* All content screens use the available viewport height as a flex layout. */
+  .collection-screen {
+    display:flex; flex:1 1 auto; flex-direction:column;
+    width:100%; max-width:none; min-width:0; min-height:0; height:100%;
+    padding:2px 0 0; overflow:hidden;
+  }
+  .collection-heading { flex:none; margin:0 0 clamp(5px, 1vh, 10px); padding:0 70px; }
+  .collection-heading .eyebrow { margin:0 0 2px; font-size:7px; }
+  .collection-heading h1 { font-size:clamp(19px, 2.5vw, 29px); line-height:1.1; }
+  .collection-subtitle { margin:3px 0 0; font-size:clamp(8px, .85vw, 10px); line-height:1.25; }
+  .back-button { top:0; padding:6px 9px; font-size:9px; }
+  .collection-message { padding:12px; }
+
+  /* Collection: 8 cards, exactly 4 columns by 2 rows, with all deck slots visible. */
+  .collection-layout {
+    display:grid; flex:1 1 auto; grid-template-columns:minmax(168px, 21vw) minmax(0, 1fr);
+    gap:clamp(8px, 1.1vw, 16px); min-width:0; min-height:0; overflow:hidden; align-items:stretch;
+  }
+  .collection-sidebar {
+    display:flex; flex-direction:column; min-width:0; min-height:0; height:100%;
+    padding:clamp(6px, .8vw, 10px); overflow:hidden;
+  }
+  .filter-title { margin:0 0 3px; font-size:7px; }
+  .filter-label { margin:3px 0 2px; font-size:8px; }
+  .collection-sidebar select { padding:4px 5px; font-size:8px; }
+  .deck-eligible-toggle { gap:6px; margin-top:5px; padding:5px 6px; }
+  .deck-eligible-copy b { font-size:8px; }
+  .deck-eligible-copy small { font-size:6px; line-height:1.2; }
+  .deck-eligible-switch { flex:0 0 24px; width:24px; height:14px; }
+  .collection-total { display:none; }
+  .deck-builder { flex:none; min-height:0; margin-top:6px; padding-top:6px; overflow:hidden; }
+  .deck-builder-heading { font-size:8px; }
+  .deck-builder-heading b { font-size:10px; }
+  .deck-progress { flex:none; height:3px; margin:5px 0 6px; }
+  .deck-slots {
+    display:grid; grid-template-columns:repeat(2, minmax(0, 1fr));
+    grid-auto-rows:minmax(15px, 1fr); gap:2px 4px;
+    max-height:none; height:auto; overflow:hidden; padding:0;
+  }
+  .deck-slot { min-width:0; min-height:15px; height:100%; gap:2px; padding:1px 3px; font-size:6.5px; }
+  .deck-slot-number { flex-basis:11px; font-size:6px; }
+  .deck-slot button { flex-basis:13px; width:13px; height:13px; font-size:11px; }
+  .deck-save-button { flex:none; min-height:25px; margin-top:6px; padding:3px; font-size:8px; }
+  .deck-notice { display:-webkit-box; overflow:hidden; margin:4px 0 0; font-size:7px; line-height:1.2; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+  .collection-content { display:flex; flex:1 1 auto; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
+  .cards-grid {
+    display:grid; flex:1 1 auto; grid-template-columns:repeat(4, minmax(0, 1fr));
+    grid-template-rows:repeat(2, minmax(0, 1fr)); align-content:stretch;
+    min-width:0; min-height:0; height:100%; gap:clamp(4px, .65vw, 9px);
+  }
+  .collection-card-item { display:flex; flex-direction:column; justify-content:flex-start; min-width:0; min-height:0; padding:3px; }
+  .collection-card-item .card-artwork { flex:1 1 auto; width:100%; height:clamp(44px, 13vh, 92px); min-height:0; max-height:100%; aspect-ratio:auto; }
+  .card-title { flex:none; margin-top:3px; font-size:clamp(7px, .72vw, 9px); }
+  .card-rarity { flex:none; margin-top:1px; font-size:6px; }
+  .card-deck-controls { flex:none; margin-top:2px; font-size:6px; }
+  .card-deck-controls button { flex:none; width:16px; height:15px; font-size:12px; }
+  .collection-pagination { flex:none; margin:clamp(4px, .8vh, 8px) 0 0; }
+  .collection-pagination button { width:30px; height:26px; font-size:16px; }
+  .collection-pagination span { font-size:8px; }
+
+  /* Hero: the default hero stays visible; three Limited heroes are paged beside it. */
+  .hero-screen { min-height:0; }
+  .hero-notice { flex:none; margin:0 0 4px; font-size:8px; }
+  .hero-cards-grid { flex:1 1 auto; grid-template-columns:repeat(4, minmax(0, 1fr)); grid-template-rows:minmax(0, 1fr); gap:clamp(6px, 1vw, 14px); align-items:stretch; }
+  .hero-card-item { min-height:0; }
+  .hero-card-item .card-artwork { flex:1 1 auto; height:clamp(75px, 20vh, 145px); min-height:0; }
+  .hero-choose-button { flex:none; min-height:26px; margin-top:4px; padding:5px 3px; font-size:8px; }
+  .hero-empty-state { grid-column:span 3; align-self:center; padding:10px; font-size:9px; }
+  .hero-pagination { margin-top:5px; }
+
+  /* Dictionary: alphabetic pages of three abilities, shown side-by-side. */
+  .dictionary-screen .collection-heading { margin-bottom:clamp(6px, 1vh, 10px); }
+  .ability-dictionary-list {
+    display:grid; flex:1 1 auto; grid-template-columns:repeat(3, minmax(0, 1fr));
+    grid-template-rows:minmax(0, 1fr); gap:clamp(6px, .9vw, 12px);
+    width:100%; max-width:none; min-height:0; min-width:0; margin:0; overflow:hidden;
+  }
+  .ability-dictionary-item {
+    display:flex; align-items:flex-start; gap:clamp(6px, .8vw, 11px);
+    min-width:0; min-height:0; padding:clamp(7px, .9vw, 13px); overflow:hidden;
+  }
+  .ability-dictionary-icon { flex:0 0 clamp(27px, 3vw, 38px); width:clamp(27px, 3vw, 38px); height:clamp(27px, 3vw, 38px); font-size:clamp(14px, 1.5vw, 19px); }
+  .ability-dictionary-copy { min-width:0; min-height:0; overflow:hidden; }
+  .ability-dictionary-copy h2 { margin:0 0 5px; font-size:clamp(11px, 1.2vw, 16px); line-height:1.15; }
+  .ability-dictionary-copy p { margin:0; font-size:clamp(8px, .82vw, 10px); line-height:1.35; overflow-wrap:anywhere; }
+  .ability-dictionary-copy small { margin-top:6px; font-size:clamp(7px, .7vw, 8px); line-height:1.3; }
+  .dictionary-pagination { margin-top:clamp(5px, .8vh, 8px); }
+}
+
+/* Extra-tight landscape phones: reserve enough space for both rows of cards. */
+@media (orientation: landscape) and (max-height: 430px) {
+  .app-shell:not(:has(.battle-screen)) { padding-top:max(3px, env(safe-area-inset-top)); padding-bottom:max(3px, env(safe-area-inset-bottom)); padding-left:10px; padding-right:10px; }
+  .welcome-section { flex-basis:clamp(98px, 26vh, 118px); }
+  .welcome-copy h1 { font-size:clamp(20px, 3.5vw, 28px); }
+  .welcome-subtitle { margin:4px 0; font-size:8px; }
+  .hero-art { transform:scale(.48); }
+  .menu-card { min-height:56px; height:56px; }
+  .collection-heading { margin-bottom:4px; }
+  .collection-heading h1 { font-size:19px; }
+  .collection-subtitle { font-size:7px; }
+  .collection-layout { grid-template-columns:minmax(148px, 20vw) minmax(0, 1fr); gap:7px; }
+  .collection-sidebar { padding:5px; }
+  .deck-eligible-copy small { display:none; }
+  .deck-slots { grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:14px; }
+  .deck-slot { min-height:14px; font-size:6px; }
+  .deck-save-button { min-height:22px; margin-top:4px; }
+  .collection-card-item .card-artwork { height:clamp(38px, 11vh, 56px); }
+  .card-title { font-size:7px; }
+  .card-rarity { display:none; }
+  .card-deck-controls { font-size:5.5px; }
+  .card-deck-controls button { width:14px; height:13px; }
+  .hero-card-item .card-artwork { height:clamp(56px, 16vh, 82px); }
+  .hero-choose-button { min-height:22px; padding:3px 2px; font-size:7px; }
+  .ability-dictionary-item { padding:6px; }
+  .ability-dictionary-copy h2 { font-size:10px; }
+  .ability-dictionary-copy p { font-size:7px; }
+  .ability-dictionary-copy small { font-size:6px; }
+}

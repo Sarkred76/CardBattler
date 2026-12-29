@@ -92,7 +92,9 @@ function toBattleLocalPointer(clientX: number, clientY: number) {
   return { x: clientY, y: window.innerWidth - clientX };
 }
 
-const PAGE_SIZE = 10;
+const COLLECTION_PAGE_SIZE = 8;
+const HERO_PAGE_SIZE = 3;
+const DICTIONARY_PAGE_SIZE = 3;
 const RARITY_ORDER = [
   'Common', 'Rare', 'Rare Team-up', 'Epic', 'Epic Team-up',
   'Legendary', 'Legendary Team-up', 'Highlight', 'Limited',
@@ -136,6 +138,8 @@ const ABILITY_DICTIONARY = [
   { type: 'venom', name: 'Веном', icon: '☠', description: 'В начале каждого вашего хода эта карта получает +2 к атаке. Бонусы накапливаются и сохраняются до конца боя.', timing: 'Срабатывает в начале каждого вашего хода, пока карта находится на поле.' },
   { type: 'regeneration', name: 'Регенерация', icon: '♻', description: 'В начале каждого вашего хода восстанавливает 1 здоровье, если оно ниже максимального. Здоровье не может стать выше максимального.', timing: 'Срабатывает в начале каждого вашего хода, пока карта находится на поле.' },
 ];
+
+const SORTED_ABILITY_DICTIONARY = [...ABILITY_DICTIONARY].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 
 function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>) {
   if (!Array.isArray(effects)) return [];
@@ -214,6 +218,7 @@ export default function App() {
   const [heroError, setHeroError] = useState('');
   const [heroSaving, setHeroSaving] = useState(false);
   const [heroPage, setHeroPage] = useState(0);
+  const [dictionaryPage, setDictionaryPage] = useState(0);
   const [heroNotice, setHeroNotice] = useState('');
   const [collectionLoading, setCollectionLoading] = useState(false);
   const [collectionError, setCollectionError] = useState('');
@@ -667,10 +672,12 @@ export default function App() {
     return filtered;
   }, [cards, rarityFilter, sortMode, onlyDeckEligible]);
 
-  const pageCount = Math.max(1, Math.ceil(visibleCards.length / PAGE_SIZE));
-  const pageCards = visibleCards.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const heroPageCount = Math.max(1, Math.ceil(heroCards.length / PAGE_SIZE));
-  const heroPageCards = heroCards.slice(heroPage * PAGE_SIZE, (heroPage + 1) * PAGE_SIZE);
+  const pageCount = Math.max(1, Math.ceil(visibleCards.length / COLLECTION_PAGE_SIZE));
+  const pageCards = visibleCards.slice(page * COLLECTION_PAGE_SIZE, (page + 1) * COLLECTION_PAGE_SIZE);
+  const heroPageCount = Math.max(1, Math.ceil(heroCards.length / HERO_PAGE_SIZE));
+  const heroPageCards = heroCards.slice(heroPage * HERO_PAGE_SIZE, (heroPage + 1) * HERO_PAGE_SIZE);
+  const dictionaryPageCount = Math.max(1, Math.ceil(SORTED_ABILITY_DICTIONARY.length / DICTIONARY_PAGE_SIZE));
+  const dictionaryPageItems = SORTED_ABILITY_DICTIONARY.slice(dictionaryPage * DICTIONARY_PAGE_SIZE, (dictionaryPage + 1) * DICTIONARY_PAGE_SIZE);
 
   useEffect(() => {
     if (screen.status !== 'ready' || !initData) return;
@@ -1021,12 +1028,6 @@ export default function App() {
     <main className="app-shell">
       <div className="ambient ambient-one" />
       <div className="ambient ambient-two" />
-      <header className="topbar">
-        <div className="brand-mark" aria-hidden="true"><span>✦</span></div>
-        <div className="brand-copy"><span className="brand-kicker">BAT COLLECTION</span><span className="brand-name">CARD ARENA</span></div>
-        <div className="online-indicator"><span /> <b>{onlineCount}</b> ОНЛАЙН</div>
-      </header>
-
       {screen.status === 'loading' && (
         <section className="status-panel" aria-live="polite">
           <div className="loader-emblem">✦</div><p className="eyebrow">ПОДГОТОВКА К АРЕНЕ</p><h1>Проверяем аккаунт</h1>
@@ -1041,7 +1042,7 @@ export default function App() {
       )}
 
       {screen.status === 'ready' && view === 'home' && (
-        <>
+        <div className="home-screen">
           <section className="welcome-section">
             <div className="welcome-copy">
               <p className="eyebrow"><span className="eyebrow-line" /> ТВОЯ СЛЕДУЮЩАЯ БИТВА НАЧИНАЕТСЯ ЗДЕСЬ</p>
@@ -1056,7 +1057,7 @@ export default function App() {
             </div>
           </section>
           <section className="menu-section">
-            <div className="section-heading"><div><p className="eyebrow">ВЫБЕРИ СВОЙ ПУТЬ</p><h2>Главное меню</h2></div><span className="chapter-label">ГЛАВА I · НАЧАЛО</span></div>
+            <div className="section-heading"><div><p className="eyebrow">ВЫБЕРИ СВОЙ ПУТЬ</p><h2>Главное меню</h2></div><div className="home-heading-meta"><div className="online-indicator"><span /> <b>{onlineCount}</b> ОНЛАЙН</div><span className="chapter-label">ГЛАВА I · НАЧАЛО</span></div></div>
             <div className="menu-grid">
               <button className="menu-card battle-card active-menu-card" type="button" onClick={startGameSearch}>
                 <span className="menu-icon battle-icon">⚔</span><span className="menu-card-copy"><span className="menu-card-title">Поиск игры</span><span className="menu-card-description">Найди достойного противника</span></span><span className="menu-arrow">↗</span>
@@ -1067,13 +1068,13 @@ export default function App() {
               <button className="menu-card hero-menu-card active-menu-card" type="button" onClick={() => void openHero()}>
                 <span className="menu-icon hero-menu-icon">♜</span><span className="menu-card-copy"><span className="menu-card-title">Герой</span><span className="menu-card-description">Выбери аватар для поля боя</span></span><span className="menu-arrow">↗</span>
               </button>
-              <button className="menu-card dictionary-menu-card active-menu-card" type="button" onClick={() => setView('dictionary')}>
+              <button className="menu-card dictionary-menu-card active-menu-card" type="button" onClick={() => { setDictionaryPage(0); setView('dictionary'); }}>
                 <span className="menu-icon dictionary-menu-icon">📖</span><span className="menu-card-copy"><span className="menu-card-title">Словарь</span><span className="menu-card-description">Все способности и их правила</span></span><span className="menu-arrow">↗</span>
               </button>
             </div>
           </section>
           <footer className="footer"><span>ТВОЯ КОЛЛЕКЦИЯ · ТВОЯ ИСТОРИЯ</span><span className="footer-divider" /><span>ПРОЕКТ В РАЗРАБОТКЕ</span></footer>
-        </>
+        </div>
       )}
 
       {screen.status === 'ready' && view === 'dictionary' && (
@@ -1085,7 +1086,7 @@ export default function App() {
             <p className="collection-subtitle">Здесь собраны все способности, которые сейчас реализованы в игре.</p>
           </div>
           <div className="ability-dictionary-list">
-            {ABILITY_DICTIONARY.map((ability) => (
+            {dictionaryPageItems.map((ability) => (
               <article className="ability-dictionary-item" key={ability.type}>
                 <div className="ability-dictionary-icon">{ability.icon}</div>
                 <div className="ability-dictionary-copy">
@@ -1095,6 +1096,11 @@ export default function App() {
                 </div>
               </article>
             ))}
+          </div>
+          <div className="collection-pagination dictionary-pagination">
+            <button type="button" onClick={() => setDictionaryPage((current) => Math.max(0, current - 1))} disabled={dictionaryPage === 0} aria-label="Предыдущая страница способностей">←</button>
+            <span>Страница <b>{dictionaryPage + 1}</b> из <b>{dictionaryPageCount}</b></span>
+            <button type="button" onClick={() => setDictionaryPage((current) => Math.min(dictionaryPageCount - 1, current + 1))} disabled={dictionaryPage >= dictionaryPageCount - 1} aria-label="Следующая страница способностей">→</button>
           </div>
         </section>
       )}
@@ -1120,8 +1126,6 @@ export default function App() {
                 <div className="card-rarity">Default</div>
                 <button className="hero-choose-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)}>{selectedHeroId === null ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героя'}</button>
               </article>
-            </div>
-            {heroCards.length === 0 ? <div className="empty-collection">У вас пока нет карт с отметкой героя. Полученные карты появятся здесь.</div> : <div className="cards-grid hero-cards-grid">
               {heroPageCards.map((card) => <article className="collection-card-item owned hero-card-item card-expandable" key={card.id}>
                 <button className="card-artwork card-artwork-button" type="button" disabled={!card.image_url} onClick={() => setSelectedCard(card)} aria-label={`Подробно рассмотреть ${card.title}`}>
                   {card.image_url ? <img src={card.image_url} alt={card.title} loading="lazy" decoding="async" /> : <span className="card-unavailable">Недоступно</span>}
@@ -1131,8 +1135,9 @@ export default function App() {
                 <div className="card-rarity">LIMITED</div>
                 <button className="hero-choose-button" type="button" disabled={heroSaving || !card.image_url || selectedHeroId === card.id} onClick={() => void chooseHero(card.id)}>{selectedHeroId === card.id ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героя'}</button>
               </article>)}
-            </div>}
-            {heroCards.length > PAGE_SIZE && <div className="collection-pagination">
+              {heroCards.length === 0 && <div className="empty-collection hero-empty-state">У вас пока нет карт с отметкой героя. Полученные карты появятся здесь.</div>}
+            </div>
+            {heroPageCount > 1 && <div className="collection-pagination hero-pagination">
               <button type="button" onClick={() => setHeroPage((current) => Math.max(0, current - 1))} disabled={heroPage === 0} aria-label="Предыдущая страница героев">←</button>
               <span>Страница <b>{heroPage + 1}</b> из <b>{heroPageCount}</b></span>
               <button type="button" onClick={() => setHeroPage((current) => Math.min(heroPageCount - 1, current + 1))} disabled={heroPage >= heroPageCount - 1} aria-label="Следующая страница героев">→</button>
