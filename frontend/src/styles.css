@@ -2516,3 +2516,66 @@ h1, h2, p { margin-top: 0; }
     transform: translateX(10px) !important;
   }
 }
+
+/* Collection layout refinement: move sort and paging controls into the deck rail. */
+@media (orientation: landscape) {
+  .collection-content-toolbar { display: none !important; }
+
+  .collection-sidebar > .collection-sort-button {
+    display: flex !important;
+    flex: 0 0 auto !important;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: clamp(25px, 3.4vh, 34px);
+    margin: 0 0 clamp(5px, .75vh, 9px);
+    padding: 4px 7px;
+    font-size: clamp(9px, .9vw, 11px);
+  }
+
+  .collection-sidebar > .deck-builder {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    margin-top: 0 !important;
+  }
+
+  .collection-sidebar .deck-pagination {
+    display: flex !important;
+    flex: 0 0 auto !important;
+    align-items: center;
+    justify-content: center !important;
+    gap: clamp(5px, .7vw, 10px) !important;
+    margin: clamp(3px, .55vh, 7px) 0 0 !important;
+  }
+
+  .collection-sidebar .deck-pagination button {
+    width: clamp(24px, 2.3vw, 30px) !important;
+    height: clamp(22px, 3vh, 27px) !important;
+    font-size: clamp(14px, 1.35vw, 17px) !important;
+  }
+
+  .collection-sidebar .deck-pagination span {
+    font-size: clamp(7px, .72vw, 9px) !important;
+    white-space: nowrap;
+  }
+
+  /* Enlarge collection artwork while keeping the portrait cards inside each tile. */
+  .collection-list-item .card-artwork {
+    width: clamp(66px, 19vh, 138px) !important;
+    max-width: 100% !important;
+    height: auto !important;
+    aspect-ratio: 3 / 4 !important;
+  }
+
+}
+
+
+/* Distinct colors for the two combat stats in the detailed card preview. */
+.card-modal-artwork .card-stat-attack span {
+  color: #c5ccd7 !important;
+  text-shadow: 0 0 5px rgba(205, 215, 230, .45), 0 1px 2px #000 !important;
+}
+.card-modal-artwork .card-stat-health span {
+  color: #f04b59 !important;
+  text-shadow: 0 0 6px rgba(240, 55, 75, .5), 0 1px 2px #000 !important;
+}

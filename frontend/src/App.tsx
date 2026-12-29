@@ -673,6 +673,14 @@ export default function App() {
     return filtered;
   }, [cards, rarityFilter, sortMode, onlyDeckEligible]);
 
+  const availableGameCardCount = useMemo(() => cards.reduce((total, card) => {
+    const isAvailableForGame = card.count > 0
+      && card.stats_available === true
+      && !card.unavailable
+      && card.rarity.trim().toLowerCase() !== 'highlight';
+    return total + (isAvailableForGame ? card.count : 0);
+  }, 0), [cards]);
+
   const pageCount = Math.max(1, Math.ceil(visibleCards.length / COLLECTION_PAGE_SIZE));
   const pageCards = visibleCards.slice(page * COLLECTION_PAGE_SIZE, (page + 1) * COLLECTION_PAGE_SIZE);
   const heroPageCount = Math.max(1, Math.ceil(heroCards.length / HERO_PAGE_SIZE));
@@ -1311,7 +1319,7 @@ export default function App() {
             <button className="back-button" onClick={() => setView('home')} type="button">← В меню</button>
             <p className="eyebrow">АРХИВ КОЛЛЕКЦИОНЕРА</p>
             <h1>Моя коллекция</h1>
-            <p className="collection-subtitle">Карточек собрано: <b>{screen.player.cards_count}</b></p>
+            <p className="collection-subtitle">Карточек доступно для игры: <b>{collectionLoading ? '…' : availableGameCardCount}</b></p>
           </div>
 
           {collectionLoading && <div className="collection-message">Загружаем архив карточек…</div>}
@@ -1319,12 +1327,6 @@ export default function App() {
           {!collectionLoading && !collectionError && (
             <div className="collection-layout">
               <div className="collection-content">
-                <div className="collection-content-toolbar">
-                  <div className="collection-total"><span>В архиве</span><b>{visibleCards.length}</b><span>карточек</span></div>
-                  <button className="collection-sort-button" type="button" onClick={() => setSortModalOpen(true)}>
-                    <span aria-hidden="true">☷</span> Сортировка
-                  </button>
-                </div>
                 {visibleCards.length === 0 ? <div className="empty-collection">Нет карт, подходящих под выбранные фильтры.</div> : (
                   <div className="cards-grid collection-list-grid">
                     {pageCards.map((card) => (
@@ -1357,14 +1359,12 @@ export default function App() {
                     ))}
                   </div>
                 )}
-                <div className="collection-pagination">
-                  <button type="button" onClick={() => setPage((current) => Math.max(0, current - 1))} disabled={page === 0 || visibleCards.length === 0} aria-label="Предыдущая страница">←</button>
-                  <span>Страница <b>{page + 1}</b> из <b>{pageCount}</b></span>
-                  <button type="button" onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))} disabled={page >= pageCount - 1 || visibleCards.length === 0} aria-label="Следующая страница">→</button>
-                </div>
               </div>
 
               <aside className="collection-sidebar">
+                <button className="collection-sort-button" type="button" onClick={() => setSortModalOpen(true)}>
+                  <span aria-hidden="true">☷</span> Сортировка
+                </button>
                 <div className="deck-builder">
                   <div className="deck-builder-heading"><span>МОЯ КОЛОДА</span><b>{deckIds.length}/15</b></div>
                   <div className="deck-progress"><span style={{ width: `${Math.min(100, deckIds.length / 15 * 100)}%` }} /></div>
@@ -1380,6 +1380,11 @@ export default function App() {
                     })}
                   </div>
                   <button className="deck-save-button" type="button" disabled={deckIds.length !== 15 || deckSaving} onClick={saveDeck}>{deckSaving ? 'Сохраняем…' : 'Сохранить колоду'}</button>
+                  <div className="collection-pagination deck-pagination">
+                    <button type="button" onClick={() => setPage((current) => Math.max(0, current - 1))} disabled={page === 0 || visibleCards.length === 0} aria-label="Предыдущая страница">←</button>
+                    <span>Страница <b>{page + 1}</b> из <b>{pageCount}</b></span>
+                    <button type="button" onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))} disabled={page >= pageCount - 1 || visibleCards.length === 0} aria-label="Следующая страница">→</button>
+                  </div>
                   {deckNotice && <p className="deck-notice">{deckNotice}</p>}
                 </div>
               </aside>
