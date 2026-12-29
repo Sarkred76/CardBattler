@@ -1611,18 +1611,8 @@ h1, h2, p { margin-top: 0; }
   font-size: 9px;
 }
 
-@media (orientation: portrait) {
-  .battle-screen {
-    width: 100dvh !important;
-    height: 100dvw !important;
-    left: 100vw !important;
-    top: 0 !important;
-    right: auto !important;
-    bottom: auto !important;
-    transform: rotate(90deg);
-    transform-origin: top left;
-  }
-}
+/* Portrait is intentionally not rotated with CSS. Mobile users are asked to
+   switch the physical device to landscape; this keeps pointer coordinates native. */
 
 @media (max-height: 420px) {
   .battle-screen {
@@ -1944,4 +1934,72 @@ h1, h2, p { margin-top: 0; }
   .battle-hand-card { width: clamp(58px, 9.2vw, 92px); }
   .battle-played-lane { width: min(78%, 760px); gap: clamp(4px, .8vw, 12px); }
   .battle-table-card { --battle-card-width: clamp(48px, 8.5vw, 90px); }
+}
+
+
+/* App-wide landscape presentation: menu, collection, hero and dictionary share
+   the same wide viewport instead of only stretching the battle screen. */
+@media (orientation: landscape) {
+  html, body, #root { width:100%; min-width:320px; min-height:100%; margin:0; }
+  body { min-height:100dvh; overflow-x:hidden; background:#10131c; }
+  .app-shell:not(:has(.battle-screen)) {
+    width:100%; max-width:none; min-height:100dvh; height:100dvh;
+    margin:0; padding: max(10px, env(safe-area-inset-top)) clamp(16px,2.4vw,42px) max(10px, env(safe-area-inset-bottom));
+    overflow-x:hidden; overflow-y:auto;
+  }
+  .app-shell:not(:has(.battle-screen)) > .topbar { min-height:38px; padding-bottom:8px; }
+  .welcome-section { min-height:0; height:clamp(170px,34vh,270px); padding:12px 0; }
+  .welcome-copy { width:58%; }
+  .welcome-copy h1 { font-size:clamp(26px,4.2vw,48px); }
+  .welcome-subtitle { max-width:540px; margin:8px 0 12px; }
+  .hero-art { top:0; right:clamp(20px,7vw,120px); transform:scale(.78); transform-origin:top right; }
+  .menu-section { margin-top:4px; }
+  .menu-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:clamp(8px,1.2vw,18px); }
+  .menu-card { min-height:clamp(76px,15vh,112px); padding:clamp(9px,1.3vw,17px); }
+  .collection-screen { width:100%; max-width:none; padding-top:8px; }
+  .collection-heading { margin-bottom:12px; }
+  .collection-heading h1 { font-size:clamp(23px,3vw,36px); }
+  .collection-layout { grid-template-columns:minmax(190px,22vw) minmax(0,1fr); gap:clamp(12px,1.6vw,24px); }
+  .cards-grid { grid-template-columns:repeat(auto-fill,minmax(clamp(105px,11vw,155px),1fr)); gap:clamp(8px,1vw,15px); }
+  .hero-cards-grid { grid-template-columns:repeat(auto-fill,minmax(clamp(130px,13vw,185px),1fr)); }
+  .ability-dictionary-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .footer { margin-top:12px; }
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .app-shell:not(:has(.battle-screen)) { padding-top:max(5px,env(safe-area-inset-top)); padding-bottom:max(5px,env(safe-area-inset-bottom)); }
+  .welcome-section { height:clamp(125px,31vh,185px); }
+  .hero-art { transform:scale(.58); }
+  .welcome-copy h1 { font-size:clamp(22px,3.8vw,34px); }
+  .welcome-subtitle { font-size:10px; margin:5px 0 7px; }
+  .menu-card { min-height:70px; }
+  .collection-screen { padding-top:4px; }
+  .collection-heading { margin-bottom:7px; }
+  .collection-heading .collection-subtitle { margin-bottom:5px; }
+  .ability-dictionary-list { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+
+/* Fullscreen launch gate shown only on touch devices until landscape is active. */
+.landscape-launch-gate {
+  position:fixed; z-index:99999; inset:0; display:grid; place-items:center;
+  padding: max(22px,env(safe-area-inset-top)) 22px max(22px,env(safe-area-inset-bottom));
+  background:radial-gradient(ellipse at 50% 20%,rgba(215,184,117,.12),transparent 55%),#0d111a;
+  color:#f2eee5; text-align:center; overscroll-behavior:contain;
+}
+.landscape-launch-panel { width:min(440px,100%); display:flex; flex-direction:column; align-items:center; gap:10px; }
+.landscape-launch-icon { width:76px; height:76px; display:grid; place-items:center; border:1px solid rgba(215,184,117,.65); border-radius:18px; color:#f1d89c; font-size:48px; }
+.landscape-launch-panel h1 { margin:0; font-family:'Marcellus',Georgia,serif; font-size:clamp(25px,4vw,38px); font-weight:400; }
+.landscape-launch-panel p:not(.eyebrow) { max-width:360px; margin:0 0 8px; color:#b9bdc7; font-size:14px; line-height:1.55; }
+.landscape-launch-panel .match-primary-button { width:min(330px,100%); min-height:48px; }
+
+/* No CSS rotation in portrait: the gate covers the UI until the device rotates. */
+@media (orientation: portrait) and (hover:none) and (pointer:coarse) {
+  .battle-screen { transform:none !important; left:0 !important; top:0 !important; width:100vw !important; height:100dvh !important; }
+  .battle-board { min-width:0 !important; width:100% !important; transform:none !important; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .app-shell:not(:has(.battle-screen)) { width:100%; max-width:1600px; padding-left:clamp(24px,4vw,72px); padding-right:clamp(24px,4vw,72px); }
+  .menu-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .collection-screen { width:100%; }
 }

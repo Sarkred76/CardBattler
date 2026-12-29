@@ -55,6 +55,43 @@ type ScreenState =
   | { status: 'ready'; player: Player }
   | { status: 'error'; message: string };
 
+type ScreenOrientationLockApi = {
+  lock?: (orientation: 'landscape') => Promise<void>;
+  unlock?: () => void;
+};
+
+function getScreenOrientationLockApi(): ScreenOrientationLockApi | undefined {
+  return (window.screen as unknown as { orientation?: ScreenOrientationLockApi }).orientation;
+}
+
+type TelegramBattleViewport = {
+  isFullscreen?: boolean;
+  requestFullscreen?: () => void;
+  exitFullscreen?: () => void;
+  lockOrientation?: () => void;
+  unlockOrientation?: () => void;
+  expand?: () => void;
+  setHeaderColor?: (color: string) => void;
+  setBackgroundColor?: (color: string) => void;
+  setBottomBarColor?: (color: string) => void;
+  onEvent?: (eventName: string, handler: () => void) => void;
+  offEvent?: (eventName: string, handler: () => void) => void;
+};
+
+function getTelegramBattleViewport(): TelegramBattleViewport | undefined {
+  return (window as unknown as { Telegram?: { WebApp?: TelegramBattleViewport } }).Telegram?.WebApp;
+}
+
+// The portrait fallback rotates the whole landscape battlefield by +90deg.
+// Drag ghosts are children of that transformed surface, so pointer coordinates
+// must be converted back to the battlefield's unrotated coordinate space.
+function toBattleLocalPointer(clientX: number, clientY: number) {
+  const portraitFallback = window.matchMedia('(orientation: portrait)').matches
+    && !window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  if (!portraitFallback) return { x: clientX, y: clientY };
+  return { x: clientY, y: window.innerWidth - clientX };
+}
+
 const PAGE_SIZE = 10;
 const RARITY_ORDER = [
   'Common', 'Rare', 'Rare Team-up', 'Epic', 'Epic Team-up',
@@ -214,6 +251,9 @@ export default function App() {
   const [gameResult, setGameResult] = useState<'win' | 'loss' | null>(null);
   const resultTimerStartedRef = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [landscapeGateVisible, setLandscapeGateVisible] = useState(false);
+  const [landscapeGateMessage, setLandscapeGateMessage] = useState('Поверните устройство горизонтально, чтобы продолжить.');
+  const battleFullscreenRequestedRef = useRef(false);
   const [firstTurnNotice, setFirstTurnNotice] = useState('');
   const [turnSubmitting, setTurnSubmitting] = useState(false);
   const [turnSeconds, setTurnSeconds] = useState(60);
@@ -536,7 +576,7 @@ export default function App() {
       return null;
     };
     const move = (event: PointerEvent) => {
-      setDragPosition({ x: event.clientX, y: event.clientY });
+      setDragPosition(toBattleLocalPointer(event.clientX, event.clientY));
       setAttackTarget(findTarget(event.clientX, event.clientY));
     };
     const up = (event: PointerEvent) => {
@@ -548,11 +588,9 @@ export default function App() {
         if (sourceCard && sourceElement && element) {
           const sourceRect = sourceElement.getBoundingClientRect();
           const targetRect = element.getBoundingClientRect();
-          const startX = sourceRect.left + sourceRect.width / 2;
-          const startY = sourceRect.top + sourceRect.height / 2;
-          const endX = targetRect.left + targetRect.width / 2;
-          const endY = targetRect.top + targetRect.height / 2;
-          setAttackFlight({ card: sourceCard, x: startX, y: startY, dx: endX - startX, dy: endY - startY });
+          const startPoint = toBattleLocalPointer(sourceRect.left + sourceRect.width / 2, sourceRect.top + sourceRect.height / 2);
+          const endPoint = toBattleLocalPointer(targetRect.left + targetRect.width / 2, targetRect.top + targetRect.height / 2);
+          setAttackFlight({ card: sourceCard, x: startPoint.x, y: startPoint.y, dx: endPoint.x - startPoint.x, dy: endPoint.y - startPoint.y });
           window.setTimeout(() => setAttackFlight(null), 520);
         }
         void submitAttack(target);
@@ -567,7 +605,7 @@ export default function App() {
 
   useEffect(() => {
     if (draggingCardId === null) return;
-    const handlePointerMove = (event: PointerEvent) => setDragPosition({ x: event.clientX, y: event.clientY });
+    const handlePointerMove = (event: PointerEvent) => setDragPosition(toBattleLocalPointer(event.clientX, event.clientY));
     const handlePointerUp = (event: PointerEvent) => {
       const lane = playerBattleLaneRef.current;
       if (!lane) { setDraggingCardId(null); setDragPosition(null); return; }
@@ -575,12 +613,13 @@ export default function App() {
       const inside = event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
       if (!inside) { setDraggingCardId(null); setDragPosition(null); return; }
       const playedElements = Array.from(lane.querySelectorAll('[data-played-card="true"]')) as HTMLElement[];
+      const pointerPoint = toBattleLocalPointer(event.clientX, event.clientY);
       const centers = playedElements.map((element) => {
         const cardRect = element.getBoundingClientRect();
-        return cardRect.left + cardRect.width / 2;
+        return toBattleLocalPointer(cardRect.left + cardRect.width / 2, cardRect.top + cardRect.height / 2).x;
       });
-      const insertIndex = centers.filter((center) => event.clientX > center).length;
-      void playCardOnBoard(draggingCardId, Math.min(3, insertIndex));
+      const insertIndex = centers.filter((center) => pointerPoint.x > center).length;
+      void playCardOnBoard(draggingCardId, Math.min(5, insertIndex));
     };
     const handlePointerCancel = () => { setDraggingCardId(null); setDragPosition(null); };
     window.addEventListener('pointermove', handlePointerMove);
@@ -869,22 +908,113 @@ export default function App() {
   }, [view, initData]);
 
   useEffect(() => {
-    const updateFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const telegramViewport = getTelegramBattleViewport();
+    const updateFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement || telegramViewport?.isFullscreen));
     document.addEventListener('fullscreenchange', updateFullscreen);
-    return () => document.removeEventListener('fullscreenchange', updateFullscreen);
+    telegramViewport?.onEvent?.('fullscreenChanged', updateFullscreen);
+    updateFullscreen();
+    return () => {
+      document.removeEventListener('fullscreenchange', updateFullscreen);
+      telegramViewport?.offEvent?.('fullscreenChanged', updateFullscreen);
+    };
   }, []);
 
+  // Fullscreen and landscape are app-wide, not battle-only.
+  // Telegram lockOrientation() locks the current mode; request landscape
+  // through Screen Orientation API from the launch button when possible.
+  useEffect(() => {
+    const telegram = getTelegramBattleViewport();
+    const isTouchDevice = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+    if (!isTouchDevice) { setLandscapeGateVisible(false); return; }
+    setLandscapeGateVisible(true);
+
+    try { telegram?.setHeaderColor?.('#10131c'); } catch { /* older Telegram client */ }
+    try { telegram?.setBackgroundColor?.('#10131c'); } catch { /* older Telegram client */ }
+    try { telegram?.setBottomBarColor?.('#10131c'); } catch { /* older Telegram client */ }
+    try { telegram?.expand?.(); } catch { /* older Telegram client */ }
+
+    const onOrientationChange = () => {
+      if (window.matchMedia('(orientation: landscape)').matches) {
+        setLandscapeGateVisible(false); setLandscapeGateMessage('');
+        try { telegram?.lockOrientation?.(); } catch { /* optional Telegram API */ }
+      } else {
+        setLandscapeGateVisible(true);
+        setLandscapeGateMessage('Игра работает только горизонтально. Поверните устройство.');
+      }
+    };
+    const onFullscreenChange = () => setIsFullscreen(Boolean(telegram?.isFullscreen || document.fullscreenElement));
+    window.addEventListener('orientationchange', onOrientationChange);
+    window.addEventListener('resize', onOrientationChange);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    telegram?.onEvent?.('fullscreenChanged', onFullscreenChange);
+
+    // Best-effort startup request. Clients requiring a user gesture retry
+    // from the visible launch gate.
+    try { telegram?.requestFullscreen?.(); } catch { /* retry on tap */ }
+    if (window.matchMedia('(orientation: landscape)').matches) {
+      setLandscapeGateMessage('Нажмите, чтобы открыть игру на весь экран.');
+    } else {
+      setLandscapeGateMessage('Для игры нужен горизонтальный экран. Нажмите кнопку и поверните устройство.');
+    }
+
+    return () => {
+      window.removeEventListener('orientationchange', onOrientationChange);
+      window.removeEventListener('resize', onOrientationChange);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      telegram?.offEvent?.('fullscreenChanged', onFullscreenChange);
+    };
+  }, []);
+
+  const launchLandscapeMode = async () => {
+    const telegram = getTelegramBattleViewport();
+    try { telegram?.expand?.(); } catch { /* ignore */ }
+    try { telegram?.setHeaderColor?.('#10131c'); } catch { /* ignore */ }
+    try { telegram?.setBackgroundColor?.('#10131c'); } catch { /* ignore */ }
+    try { telegram?.setBottomBarColor?.('#10131c'); } catch { /* ignore */ }
+    try {
+      if (telegram?.requestFullscreen) telegram.requestFullscreen();
+      else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+    } catch { /* fullscreen may be unavailable */ }
+
+    let orientationLocked = false;
+    try {
+      const orientation = getScreenOrientationLockApi();
+      if (orientation?.lock) { await orientation.lock('landscape'); orientationLocked = true; }
+    } catch { /* denied by browser or OS */ }
+
+    if (window.matchMedia('(orientation: landscape)').matches) {
+      try { telegram?.lockOrientation?.(); } catch { /* optional Telegram API */ }
+      setLandscapeGateVisible(false); setLandscapeGateMessage('');
+      setIsFullscreen(Boolean(telegram?.isFullscreen || document.fullscreenElement));
+    } else {
+      setLandscapeGateVisible(true);
+      setLandscapeGateMessage(orientationLocked ? 'Ожидаем переключения экрана…' : 'Автоматический поворот недоступен. Поверните телефон горизонтально вручную.');
+    }
+  };
+
   const toggleBattleFullscreen = async () => {
+    const telegramViewport = getTelegramBattleViewport();
     const battleElement = battleScreenRef.current as (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void }) | null;
     try {
-      if (document.fullscreenElement) {
+      if (telegramViewport?.isFullscreen) {
+        telegramViewport.exitFullscreen?.();
+        // Keep landscape orientation locked for every app section.
+      } else if (document.fullscreenElement) {
         await document.exitFullscreen();
+        // Keep landscape orientation locked for every app section.
+      } else if (telegramViewport?.requestFullscreen) {
+        telegramViewport.requestFullscreen();
+        battleFullscreenRequestedRef.current = true;
+        try { await getScreenOrientationLockApi()?.lock?.('landscape'); } catch { /* CSS rotation remains available */ }
+        if (window.matchMedia('(orientation: landscape)').matches) telegramViewport.lockOrientation?.();
       } else if (battleElement?.requestFullscreen) {
         await battleElement.requestFullscreen();
+        try { await getScreenOrientationLockApi()?.lock?.('landscape'); } catch { /* CSS rotation remains available */ }
       } else if (battleElement?.webkitRequestFullscreen) {
         await battleElement.webkitRequestFullscreen();
+        try { await getScreenOrientationLockApi()?.lock?.('landscape'); } catch { /* CSS rotation remains available */ }
       }
-    } catch { /* Fullscreen requires a supported desktop browser and a direct user gesture. */ }
+    } catch { /* Fullscreen or orientation lock may be unavailable on this client. */ }
   };
 
   return (
@@ -1017,7 +1147,7 @@ export default function App() {
             <div className="battle-half opponent-half">
               <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
                 <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <img src={battleInfo.opponent.photo_url} alt="Аватар противника" draggable={false} /> : <span>♜</span>}</div>
-                <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(3, Math.min(12, 90 / Math.max(1, battleInfo.opponent.name.length)))}px` }}>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
+                <div className="battle-hero-meta"><b>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
               </div>
               <div className="opponent-hand-back" aria-label={`Карт в руке противника: ${battleInfo.opponent.hand_count}`}>
                 {Array.from({ length: Math.min(5, battleInfo.opponent.hand_count) }, (_, index) => <div className="battle-card-back" key={index}><span>✦</span></div>)}
@@ -1034,10 +1164,10 @@ export default function App() {
             <div className="battle-half player-half">
               <div className={`battle-player-hero${battleInfo.player.health <= 0 ? ' hero-shattering' : ''}`} data-player-hero="true">
                 <div className="battle-avatar-wrap">{battleInfo.player.photo_url ? <img src={battleInfo.player.photo_url} alt="Ваша аватарка" draggable={false} /> : <span>♜</span>}</div>
-                <div className="battle-hero-meta"><b style={{ fontSize: `${Math.max(3, Math.min(12, 90 / Math.max(1, battleInfo.player.name.length)))}px` }}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
+                <div className="battle-hero-meta"><b>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
-                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { if (battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating) { event.preventDefault(); setPreviewCard(null); setAttackingUnitId(card.unit_instance_id || null); setDragPosition({ x: event.clientX, y: event.clientY }); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы атаковать картой ${card.title}`}>
+                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { if (battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating) { event.preventDefault(); setPreviewCard(null); setAttackingUnitId(card.unit_instance_id || null); setDragPosition(toBattleLocalPointer(event.clientX, event.clientY)); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы атаковать картой ${card.title}`}>
                   <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
@@ -1055,7 +1185,7 @@ export default function App() {
                       const needsSummonSlot = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'summon') || false;
                       const canPlay = battleInfo.game_started && battleInfo.is_my_turn && battleInfo.charges >= card.value && battleInfo.played_cards.length + (needsSummonSlot ? 2 : 1) <= 5 && !playingCard && !pendingPlay;
                       if (event.pointerType === 'mouse') {
-                        if (canPlay) { event.preventDefault(); setPreviewCard(null); setDraggingCardId(card.id); setDragPosition({ x: event.clientX, y: event.clientY }); }
+                        if (canPlay) { event.preventDefault(); setPreviewCard(null); setDraggingCardId(card.id); setDragPosition(toBattleLocalPointer(event.clientX, event.clientY)); }
                         return;
                       }
                       event.preventDefault();
@@ -1071,7 +1201,7 @@ export default function App() {
                         handPressTimerRef.current = null;
                         handPointerRef.current = null;
                         setPreviewCard(null);
-                        if (pending.canPlay) { setDraggingCardId(card.id); setDragPosition({ x: event.clientX, y: event.clientY }); }
+                        if (pending.canPlay) { setDraggingCardId(card.id); setDragPosition(toBattleLocalPointer(event.clientX, event.clientY)); }
                       }
                     }}
                     onPointerUp={(event) => {
@@ -1330,6 +1460,18 @@ export default function App() {
               </div>
             </div>
           </section>
+        </div>
+      )}
+
+      {landscapeGateVisible && (
+        <div className="landscape-launch-gate" role="dialog" aria-modal="true" aria-label="Горизонтальный режим">
+          <div className="landscape-launch-panel">
+            <div className="landscape-launch-icon">↔</div>
+            <p className="eyebrow">DETECTIVE CARDS</p>
+            <h1>Горизонтальный режим</h1>
+            <p>{landscapeGateMessage || 'Для игры нужен горизонтальный экран.'}</p>
+            <button type="button" className="match-primary-button" onClick={() => void launchLandscapeMode()}>Включить горизонтальный режим</button>
+          </div>
         </div>
       )}
     </main>
