@@ -66,8 +66,8 @@ function getScreenOrientationLockApi(): ScreenOrientationLockApi | undefined {
 
 type TelegramBattleViewport = {
   isFullscreen?: boolean;
-  requestFullscreen?: () => void;
-  exitFullscreen?: () => void;
+  requestFullscreen?: () => Promise<void> | void;
+  exitFullscreen?: () => Promise<void> | void;
   lockOrientation?: () => void;
   unlockOrientation?: () => void;
   expand?: () => void;
@@ -90,6 +90,11 @@ function toBattleLocalPointer(clientX: number, clientY: number) {
     && !window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   if (!portraitFallback) return { x: clientX, y: clientY };
   return { x: clientY, y: window.innerWidth - clientX };
+}
+
+function getBattleNameFontSize(name: string): string {
+  const length = Math.max(Array.from(String(name || '').trim()).length, 1);
+  return `${Math.max(4.1, Math.min(14, 165 / length))}px`;
 }
 
 const COLLECTION_PAGE_SIZE = 6;
@@ -257,6 +262,7 @@ export default function App() {
   const [gameResult, setGameResult] = useState<'win' | 'loss' | null>(null);
   const resultTimerStartedRef = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isDesktopClient, setIsDesktopClient] = useState(() => typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 700px)').matches);
   const [landscapeGateVisible, setLandscapeGateVisible] = useState(false);
   const [landscapeGateMessage, setLandscapeGateMessage] = useState('Поверните устройство горизонтально, чтобы продолжить.');
   const battleFullscreenRequestedRef = useRef(false);
@@ -277,6 +283,7 @@ export default function App() {
   const allyShieldEventRef = useRef<number | null>(null);
   const fatigueEventRef = useRef<number | null>(null);
   const handPointerRef = useRef<{ pointerId: number; card: BattleCard; x: number; y: number; canPlay: boolean } | null>(null);
+  const fieldCardPointerRef = useRef<{ pointerId: number; card: BattleCard; x: number; y: number; canAttack: boolean; unitId?: string; pointerType: string } | null>(null);
   const handPressTimerRef = useRef<number | null>(null);
   const burnedEventRef = useRef<number | null>(null);
   const [chargesPulsing, setChargesPulsing] = useState(false);
@@ -562,6 +569,40 @@ export default function App() {
       window.setTimeout(() => setAttackAnimating(false), 350);
     }
   };
+
+  useEffect(() => {
+    const handleFieldPointerMove = (event: PointerEvent) => {
+      const pending = fieldCardPointerRef.current;
+      if (!pending || pending.pointerId !== event.pointerId) return;
+      if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) <= 12) return;
+      fieldCardPointerRef.current = null;
+      setPreviewCard(null);
+      if (pending.canAttack && pending.unitId) {
+        setAttackingUnitId(pending.unitId);
+        setDragPosition(toBattleLocalPointer(event.clientX, event.clientY));
+      }
+    };
+    const handleFieldPointerUp = (event: PointerEvent) => {
+      const pending = fieldCardPointerRef.current;
+      if (!pending || pending.pointerId !== event.pointerId) return;
+      fieldCardPointerRef.current = null;
+      if (pending.pointerType !== 'mouse') setPreviewCard(null);
+    };
+    const handleFieldPointerCancel = (event: PointerEvent) => {
+      const pending = fieldCardPointerRef.current;
+      if (!pending || pending.pointerId !== event.pointerId) return;
+      fieldCardPointerRef.current = null;
+      setPreviewCard(null);
+    };
+    window.addEventListener('pointermove', handleFieldPointerMove);
+    window.addEventListener('pointerup', handleFieldPointerUp);
+    window.addEventListener('pointercancel', handleFieldPointerCancel);
+    return () => {
+      window.removeEventListener('pointermove', handleFieldPointerMove);
+      window.removeEventListener('pointerup', handleFieldPointerUp);
+      window.removeEventListener('pointercancel', handleFieldPointerCancel);
+    };
+  }, []);
 
   const screenPlayerIdRef = useRef('');
   useEffect(() => { if (screen.status === 'ready') screenPlayerIdRef.current = screen.player.id; }, [screen]);
@@ -924,6 +965,14 @@ export default function App() {
   }, [view, initData]);
 
   useEffect(() => {
+    const desktopQuery = window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 700px)');
+    const updateDesktopMode = () => setIsDesktopClient(desktopQuery.matches);
+    updateDesktopMode();
+    desktopQuery.addEventListener?.('change', updateDesktopMode);
+    return () => desktopQuery.removeEventListener?.('change', updateDesktopMode);
+  }, []);
+
+  useEffect(() => {
     const telegramViewport = getTelegramBattleViewport();
     const updateFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement || telegramViewport?.isFullscreen));
     document.addEventListener('fullscreenchange', updateFullscreen);
@@ -1010,27 +1059,26 @@ export default function App() {
 
   const toggleBattleFullscreen = async () => {
     const telegramViewport = getTelegramBattleViewport();
-    const battleElement = battleScreenRef.current as (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void }) | null;
+    const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
     try {
       if (telegramViewport?.isFullscreen) {
-        telegramViewport.exitFullscreen?.();
-        // Keep landscape orientation locked for every app section.
+        await telegramViewport.exitFullscreen?.();
+        setIsFullscreen(false);
       } else if (document.fullscreenElement) {
         await document.exitFullscreen();
-        // Keep landscape orientation locked for every app section.
+        setIsFullscreen(false);
       } else if (telegramViewport?.requestFullscreen) {
-        telegramViewport.requestFullscreen();
-        battleFullscreenRequestedRef.current = true;
-        try { await getScreenOrientationLockApi()?.lock?.('landscape'); } catch { /* CSS rotation remains available */ }
-        if (window.matchMedia('(orientation: landscape)').matches) telegramViewport.lockOrientation?.();
-      } else if (battleElement?.requestFullscreen) {
-        await battleElement.requestFullscreen();
-        try { await getScreenOrientationLockApi()?.lock?.('landscape'); } catch { /* CSS rotation remains available */ }
-      } else if (battleElement?.webkitRequestFullscreen) {
-        await battleElement.webkitRequestFullscreen();
-        try { await getScreenOrientationLockApi()?.lock?.('landscape'); } catch { /* CSS rotation remains available */ }
+        await telegramViewport.requestFullscreen();
+        try { await getScreenOrientationLockApi()?.lock?.('landscape'); } catch { /* optional */ }
+        setIsFullscreen(Boolean(telegramViewport.isFullscreen || document.fullscreenElement));
+      } else if (root.requestFullscreen) {
+        await root.requestFullscreen();
+        setIsFullscreen(Boolean(document.fullscreenElement));
+      } else if (root.webkitRequestFullscreen) {
+        await root.webkitRequestFullscreen();
+        setIsFullscreen(Boolean(document.fullscreenElement));
       }
-    } catch { /* Fullscreen or orientation lock may be unavailable on this client. */ }
+    } catch { /* Fullscreen can be blocked by the browser or Telegram client. */ }
   };
 
   return (
@@ -1065,7 +1113,7 @@ export default function App() {
             </div>
           </section>
           <section className="menu-section">
-            <div className="section-heading"><div><h2>Главное меню</h2></div><div className="home-heading-meta"><div className="online-indicator"><span /> <b>{onlineCount}</b> ОНЛАЙН</div></div></div>
+            <div className="section-heading"><div><h2>Главное меню</h2></div><div className="home-heading-meta">{isDesktopClient && <button type="button" className="home-fullscreen-toggle" onClick={() => void toggleBattleFullscreen()}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>}<div className="online-indicator"><span /> <b>{onlineCount}</b> ОНЛАЙН</div></div></div>
             <div className="menu-grid">
               <button className="menu-card battle-card active-menu-card" type="button" onClick={startGameSearch}>
                 <span className="menu-icon battle-icon">⚔</span><span className="menu-card-copy"><span className="menu-card-title">Поиск игры</span><span className="menu-card-description">Найди достойного противника</span></span><span className="menu-arrow">↗</span>
@@ -1160,14 +1208,14 @@ export default function App() {
             <div className="battle-half opponent-half">
               <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
                 <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <img src={battleInfo.opponent.photo_url} alt="Аватар противника" draggable={false} /> : <span>♜</span>}</div>
-                <div className="battle-hero-meta"><b>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
+                <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.opponent.name) } as CSSProperties}>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
               </div>
               <div className="opponent-hand-back" aria-label={`Карт в руке противника: ${battleInfo.opponent.hand_count}`}>
                 {Array.from({ length: Math.min(5, battleInfo.opponent.hand_count) }, (_, index) => <div className="battle-card-back" key={index}><span>✦</span></div>)}
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
-                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id}>
+                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть ${card.title}`}>
                   <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
@@ -1177,10 +1225,10 @@ export default function App() {
             <div className="battle-half player-half">
               <div className={`battle-player-hero${battleInfo.player.health <= 0 ? ' hero-shattering' : ''}`} data-player-hero="true">
                 <div className="battle-avatar-wrap">{battleInfo.player.photo_url ? <img src={battleInfo.player.photo_url} alt="Ваша аватарка" draggable={false} /> : <span>♜</span>}</div>
-                <div className="battle-hero-meta"><b>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
+                <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.player.name) } as CSSProperties}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
-                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { if (battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating) { event.preventDefault(); setPreviewCard(null); setAttackingUnitId(card.unit_instance_id || null); setDragPosition(toBattleLocalPointer(event.clientX, event.clientY)); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы атаковать картой ${card.title}`}>
+                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); const canAttack = Boolean(battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
                   <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
@@ -1241,8 +1289,6 @@ export default function App() {
                       }} /> : <div className="battle-card-placeholder">✦</div>}
                       
                       <span className="battle-card-badge battle-card-cost">⚡{card.value}</span>
-                      <span className="battle-card-badge battle-card-attack">⚔{card.attack}</span>
-                      <span className="battle-card-badge battle-card-hp">♥{card.hp}</span>
                     </div>
                   </article>)}
                 </div>
@@ -1253,7 +1299,7 @@ export default function App() {
           {draggingCardId !== null && dragPosition && (() => {
             const draggedCard = battleInfo.hand.find((item) => item.id === draggingCardId);
             return draggedCard ? <div className="battle-drag-ghost" style={{ left: dragPosition.x, top: dragPosition.y }}>
-              <div className="battle-card-art"><img src={draggedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{draggedCard.value}</span><span className="battle-card-badge battle-card-attack">⚔{draggedCard.attack}</span><span className="battle-card-badge battle-card-hp">♥{draggedCard.hp}</span></div>
+              <div className="battle-card-art"><img src={draggedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{draggedCard.value}</span></div>
             </div> : null;
           })()}
           {destroyedCards.map(({ card, side, unitId }) => <div className={`battle-destroyed-card ${side}`} key={`${side}-${unitId}`}><div className="battle-card-art"><img src={card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥0</span></div></div>)}
@@ -1288,27 +1334,29 @@ export default function App() {
               <button type="button" className="battle-ability-target-cancel" onClick={() => setPendingPlay(null)}>ОТМЕНА</button>
             </div>
           </div>}
-          <div className="battle-controls">
-            <button type="button" className="battle-fullscreen-button" onClick={toggleBattleFullscreen}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>
-            <button type="button" className="match-primary-button" onClick={finishMatchTest}>Завершить тест</button>
-          </div>
           <div className="battle-turn-controls">
+            <button type="button" className="battle-test-finish-button" onClick={finishMatchTest}>Завершить тест</button>
             <div className={`battle-turn-status${battleInfo.is_my_turn ? ' is-my-turn' : ''}`}>{!battleInfo.game_started ? 'ОЖИДАНИЕ СТАРТА' : battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</div>
             <button type="button" className="battle-end-turn-button" onClick={() => void endBattleTurn()} disabled={!battleInfo.game_started || !battleInfo.is_my_turn || turnSubmitting} aria-label={turnSubmitting ? 'Передача хода' : 'Закончить ход'} title={turnSubmitting ? 'Передача хода' : 'Закончить ход'}>
               <b className="battle-turn-timer" style={{ color: `hsl(${Math.max(0, turnSeconds >= 30 ? 55 + ((turnSeconds - 30) / 30) * 65 : ((turnSeconds - 10) / 20) * 55)}, 82%, 58%)` }}>{battleInfo.game_started ? `0:${String(turnSeconds).padStart(2, '0')}` : '—:—'}</b>
               <span className="battle-hourglass" aria-hidden="true">⌛</span>
             </button>
           </div>
-          {previewCard && <div className="battle-card-preview" role="dialog" aria-label={`Карта ${previewCard.title}`}>
-            <div className="battle-preview-art">
-              {previewCard.image_url ? <img src={previewCard.image_url} alt={previewCard.title} draggable={false} /> : <div className="battle-card-placeholder">✦</div>}
-              <span className="battle-card-badge battle-card-cost">⚡{previewCard.value}</span>
-              <span className="battle-card-badge battle-card-attack">⚔{previewCard.attack}</span>
-              <span className="battle-card-badge battle-card-hp">♥{previewCard.hp}</span>
-
-            </div>
-            <div className="battle-preview-abilities">{getCardAbilityDescriptions(previewCard.effects).map((ability) => <div key={`${previewCard.id}-${ability.name}`}><b>{ability.name === 'При розыгрыше' ? '▶ ВОЗЬМИТЕ КАРТУ' : ability.name}</b><span>{ability.description}</span></div>)}</div>
-            <b>{previewCard.title}</b>
+          {previewCard && <div className="card-modal-backdrop battle-card-inspection-backdrop" role="presentation">
+            <section className="card-modal battle-card-inspection" role="dialog" aria-label={`Карта ${previewCard.title}`}>
+              <div className="card-modal-artwork">
+                {previewCard.image_url ? <img src={previewCard.image_url} alt={previewCard.title} draggable={false} /> : <div className="battle-card-placeholder">✦</div>}
+                <div className="card-stat-badge card-stat-cost"><span>⚡</span><b>{previewCard.value}</b></div>
+                <div className="card-stat-badge card-stat-attack"><span>⚔</span><b>{previewCard.attack}</b></div>
+                <div className="card-stat-badge card-stat-health"><span>♥</span><b>{previewCard.hp}</b></div>
+                <h2 className="card-modal-title">{previewCard.title}</h2>
+                <div className="card-modal-ability-panel">
+                  {getCardAbilityDescriptions(previewCard.effects).length > 0 ? getCardAbilityDescriptions(previewCard.effects).map((ability) => (
+                    <div className={`card-modal-ability-row ability-${ability.type}`} key={`${previewCard.id}-${ability.name}`}><b>{ability.icon} {ability.name}</b></div>
+                  )) : <span className="card-modal-no-ability">Нет способностей</span>}
+                </div>
+              </div>
+            </section>
           </div>}
         </section>
       )}
@@ -1368,6 +1416,11 @@ export default function App() {
                 <div className="deck-builder">
                   <div className="deck-builder-heading"><span>МОЯ КОЛОДА</span><b>{deckIds.length}/15</b></div>
                   <div className="deck-progress"><span style={{ width: `${Math.min(100, deckIds.length / 15 * 100)}%` }} /></div>
+                  <div className="collection-pagination deck-pagination">
+                    <button type="button" onClick={() => setPage((current) => Math.max(0, current - 1))} disabled={page === 0 || visibleCards.length === 0} aria-label="Предыдущая страница">←</button>
+                    <span>Страница <b>{page + 1}</b> из <b>{pageCount}</b></span>
+                    <button type="button" onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))} disabled={page >= pageCount - 1 || visibleCards.length === 0} aria-label="Следующая страница">→</button>
+                  </div>
                   <div className="deck-slots">
                     {Array.from({ length: 15 }, (_, index) => {
                       const cardId = deckIds[index];
@@ -1380,11 +1433,6 @@ export default function App() {
                     })}
                   </div>
                   <button className="deck-save-button" type="button" disabled={deckIds.length !== 15 || deckSaving} onClick={saveDeck}>{deckSaving ? 'Сохраняем…' : 'Сохранить колоду'}</button>
-                  <div className="collection-pagination deck-pagination">
-                    <button type="button" onClick={() => setPage((current) => Math.max(0, current - 1))} disabled={page === 0 || visibleCards.length === 0} aria-label="Предыдущая страница">←</button>
-                    <span>Страница <b>{page + 1}</b> из <b>{pageCount}</b></span>
-                    <button type="button" onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))} disabled={page >= pageCount - 1 || visibleCards.length === 0} aria-label="Следующая страница">→</button>
-                  </div>
                   {deckNotice && <p className="deck-notice">{deckNotice}</p>}
                 </div>
               </aside>
