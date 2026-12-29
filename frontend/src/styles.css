@@ -1729,3 +1729,30 @@ h1, h2, p { margin-top: 0; }
   .battle-board { min-width:680px; transform:scale(.92); transform-origin:top left; width:108.7%; height:108.7%; }
 }
 .battle-turn-status { position:fixed !important; top:calc(50% - 29px) !important; right:1.2% !important; bottom:auto !important; z-index:26; }
+
+
+/* Detailed card portrait, name and compact ability text. */
+.card-modal-artwork img, .card-modal-artwork video {
+  top: 5% !important;
+  height: 53% !important;
+}
+.card-modal-artwork::after { top: 76% !important; }
+.card-modal-artwork .card-modal-title {
+  position: absolute;
+  z-index: 3;
+  top: 61%;
+  left: 5%;
+  width: 90%;
+  margin: 0;
+  color: #f0e7d6;
+  font-family: 'Marcellus', Georgia, serif;
+  font-size: clamp(13px, 3.5vw, 18px);
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.card-modal-artwork .card-stat-cost { gap: 1px; }
+.card-modal-artwork .card-stat-cost span { margin-right: -2px; }
+.card-modal-ability-panel { margin-top: 0; }
+.card-modal-ability-row b { text-transform: none; letter-spacing: 0; }
+.card-modal-ability-row { gap: 4px; }

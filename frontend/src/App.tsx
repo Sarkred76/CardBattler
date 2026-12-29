@@ -116,10 +116,25 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       else if (type === 'on_play_extra_charge') badge = '▶ +1 ЗАРЯД В СЛЕДУЮЩИЙ ХОД';
       else if (type === 'grant_ally_shield') badge = '▶ ЩИТ СОЮЗНИКУ';
       else if (type === 'summon') badge = `▶ ПРИЗЫВ: ${String(effect.summon_card_title || (effect.card_id ? `#${effect.card_id}` : 'НЕ НАСТРОЕН')).toLocaleUpperCase('ru-RU')}`;
+      const shortDescriptions: Record<string, string> = {
+        defender: 'Противник может атаковать только карты с «Защитником», пока они есть на поле.',
+        on_play_draw: 'Возьмите одну карту из колоды.',
+        on_play_extra_charge: 'В начале следующего вашего хода получите +1 текущий заряд.',
+        grant_ally_shield: 'Выберите союзную карту: она получит Щит.',
+        summon: 'При розыгрыше призывает дополнительную карту.',
+        discharge: 'В следующий ход противника его максимум зарядов увеличится на 1 меньше.',
+        shield: 'Полностью поглощает первый полученный урон.',
+        double_attack: 'Может атаковать дважды за ход.',
+        acrobat: 'Имеет 33% шанс уклониться от каждого получаемого урона.',
+        transformation: 'В начале вашего хода меняет местами атаку и здоровье.',
+        mercenary: 'Уничтожив карту противника, получает +1 к атаке и здоровью.',
+        venom: 'В начале вашего хода получает +2 к атаке. Бонусы накапливаются.',
+        regeneration: 'В начале вашего хода восстанавливает 1 здоровье.',
+      };
       return {
-        name,
+        name: type === 'on_play_draw' ? 'Возьмите карту' : name,
         icon: definition?.icon || '✦',
-        description: definition?.description || String(effect.description),
+        description: shortDescriptions[type] || String(effect.description || definition?.description || ''),
         badge,
       };
     })
@@ -1306,14 +1321,13 @@ export default function App() {
               {selectedCard.value !== undefined && <div className="card-stat-badge card-stat-cost"><span>⚡</span><b>{selectedCard.value}</b></div>}
               {selectedCard.attack !== undefined && <div className="card-stat-badge card-stat-attack"><span>⚔</span><b>{selectedCard.attack}</b></div>}
               {selectedCard.hp !== undefined && <div className="card-stat-badge card-stat-health"><span>♥</span><b>{selectedCard.hp}</b></div>}
+              <h2 className="card-modal-title">{selectedCard.title}</h2>
             </div>
             <div className="card-modal-ability-panel">
               {getCardAbilityDescriptions(selectedCard.effects).length > 0 ? getCardAbilityDescriptions(selectedCard.effects).map((ability) => (
-                <div className="card-modal-ability-row" key={`${selectedCard.id}-${ability.name}`}><b>{ability.name === 'При розыгрыше' ? '▶ ВОЗЬМИТЕ КАРТУ' : ability.name}</b><span>{ability.description}</span></div>
+                <div className="card-modal-ability-row" key={`${selectedCard.id}-${ability.name}`}><b>{ability.icon} {ability.name}</b><span>{ability.description}</span></div>
               )) : <span className="card-modal-no-ability">Нет способностей</span>}
             </div>
-            <h2 className="card-modal-title">{selectedCard.title}</h2>
-            <p className="card-modal-rarity">{selectedCard.rarity}</p>
           </section>
         </div>
       )}
