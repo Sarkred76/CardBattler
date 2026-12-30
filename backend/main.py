@@ -650,6 +650,7 @@ def _ensure_matchmaking_schema(conn) -> None:
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS last_discharge JSONB")
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS last_summon JSONB")
         conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS last_ally_shield JSONB")
+        conn.execute("ALTER TABLE miniapp_match_lobbies ADD COLUMN IF NOT EXISTS last_hero_effects JSONB NOT NULL DEFAULT '[]'::jsonb")
         for column, definition in [
             ("player1_units", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
             ("player2_units", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
@@ -716,7 +717,7 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
         "player1_turns=CASE WHEN %s=player1_id THEN 1 ELSE 0 END, "
         "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END, turn_started_at=NULL, "
         "player1_ready=FALSE, player2_ready=FALSE, game_started_at=NULL, player1_played='[]'::jsonb, player2_played='[]'::jsonb, "
-        "player1_last_burn=NULL, player2_last_burn=NULL, player1_units='[]'::jsonb, player2_units='[]'::jsonb, player1_hero_health=20, player2_hero_health=20, player1_fatigue=0, player2_fatigue=0, winner_id=NULL, last_attack=NULL, last_summon=NULL, last_ally_shield=NULL WHERE lobby_id=%s",
+        "player1_last_burn=NULL, player2_last_burn=NULL, player1_units='[]'::jsonb, player2_units='[]'::jsonb, player1_hero_health=20, player2_hero_health=20, player1_fatigue=0, player2_fatigue=0, winner_id=NULL, last_attack=NULL, last_summon=NULL, last_ally_shield=NULL, last_hero_effects='[]'::jsonb WHERE lobby_id=%s",
         (first_player_id, first_player_id, json.dumps(decks[0]), json.dumps(decks[1]),
          json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id, lobby_id),
     )
@@ -782,7 +783,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "first_player_id, turn_player_id, player1_deck, player2_deck, player1_hand, player2_hand, "
         "player1_charges, player2_charges, player1_max_charges, player2_max_charges, turn_started_at, "
         "player1_ready, player2_ready, game_started_at, player1_played, player2_played, player1_last_burn, player2_last_burn, "
-        "player1_units, player2_units, player1_hero_health, player2_hero_health, last_attack, last_discharge, last_summon, last_ally_shield "
+        "player1_units, player2_units, player1_hero_health, player2_hero_health, last_attack, last_discharge, last_summon, last_ally_shield, last_hero_effects "
         "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
         "ORDER BY created_at DESC LIMIT 1", (user_id, user_id)
     ).fetchone()
@@ -793,7 +794,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         return _battle_payload(conn, user_id, init_data, profile)
     (lobby_id, p1_id, p1_name, p2_id, p2_name, p1_photo, p2_photo, first_player_id, turn_player_id,
      p1_deck, p2_deck, p1_hand, p2_hand, p1_charges, p2_charges, p1_max, p2_max,
-     turn_started_at, p1_ready, p2_ready, game_started_at, p1_played, p2_played, p1_last_burn, p2_last_burn, p1_units, p2_units, p1_hero_health, p2_hero_health, last_attack, last_discharge, last_summon, last_ally_shield) = lobby
+     turn_started_at, p1_ready, p2_ready, game_started_at, p1_played, p2_played, p1_last_burn, p2_last_burn, p1_units, p2_units, p1_hero_health, p2_hero_health, last_attack, last_discharge, last_summon, last_ally_shield, last_hero_effects) = lobby
     is_first = user_id == p1_id
     opponent_name = p2_name if is_first else p1_name
     opponent_photo = p2_photo if is_first else p1_photo
@@ -880,6 +881,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             card["shield_break_event_id"] = unit.get("shield_break_event_id")
             card["burn_remaining"] = max(0, int(unit.get("burn_remaining", 0) or 0))
             card["invulnerable_active"] = int(unit.get("invulnerable_until_turn", -1) or -1) >= current_turn_count
+            card["rebirth_available"] = bool(unit.get("rebirth_available", _unit_has_effect(unit, catalogue, "rebirth")))
+            card["rebirth_event_id"] = unit.get("rebirth_event_id")
             attack_count = int(unit.get("attack_count", 0)) if int(unit.get("attacked_turn", -1)) == current_turn_count else 0
             max_attacks = 2 if _unit_has_effect(unit, catalogue, "double_attack") else 1
             card["attacks_remaining"] = max(0, max_attacks - attack_count)
@@ -898,6 +901,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         card["shield_active"] = bool(unit.get("shield", False))
         card["burn_remaining"] = max(0, int(unit.get("burn_remaining", 0) or 0))
         card["invulnerable_active"] = int(unit.get("invulnerable_until_turn", -1) or -1) >= opponent_turn_count
+        card["rebirth_available"] = bool(unit.get("rebirth_available", _unit_has_effect(unit, catalogue, "rebirth")))
+        card["rebirth_event_id"] = unit.get("rebirth_event_id")
     own_last_burn = p1_last_burn if is_first else p2_last_burn
     last_burn_payload = None
     if isinstance(own_last_burn, dict) and own_last_burn.get("card_id") is not None:
@@ -927,7 +932,18 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
                 "mercenary_card_ids": last_attack.get("mercenary_card_ids", []),
                 "dodge_unit_ids": last_attack.get("dodge_unit_ids", []),
                 "mercenary_unit_ids": last_attack.get("mercenary_unit_ids", []),
+                "rebirth_unit_ids": last_attack.get("rebirth_unit_ids", []),
             }
+    hero_effect_payloads = []
+    for event in (last_hero_effects or []):
+        if not isinstance(event, dict):
+            continue
+        hero_effect_payloads.append({
+            "event_id": event.get("event_id"),
+            "effect": str(event.get("effect") or ""),
+            "amount": max(0, int(event.get("amount", 0) or 0)),
+            "target": "player" if str(event.get("target_player_id")) == str(user_id) else "opponent",
+        })
     first_name = p1_name if first_player_id == p1_id else p2_name
     return {
         "lobby_id": lobby_id,
@@ -940,6 +956,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "last_discharge": last_discharge if isinstance(last_discharge, dict) else None,
         "last_summon": last_summon if isinstance(last_summon, dict) else None,
         "last_ally_shield": last_ally_shield if isinstance(last_ally_shield, dict) else None,
+        "last_hero_effects": hero_effect_payloads,
         "deck_remaining": len(own_deck or []), "charges": own_charges,
         "max_charges": own_max, "is_my_turn": turn_player_id == user_id,
         "turn_player_name": p1_name if turn_player_id == p1_id else p2_name,
@@ -1295,6 +1312,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 raise HTTPException(status_code=409, detail="Время вашего хода закончилось.")
             is_p1 = user_id == p1
             hand = list((h1 if is_p1 else h2) or [])
+            enemy_hand = list((h2 if is_p1 else h1) or [])
             deck = list((deck1 if is_p1 else deck2) or [])
             played = list((played1 if is_p1 else played2) or [])
             last_burn = burn1 if is_p1 else burn2
@@ -1314,6 +1332,9 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             invulnerability_effect = _card_effect(card, "on_play_invulnerability")
             copy_effect = _card_effect(card, "on_play_copy")
             summon_effect = _card_effect(card, "summon")
+            steal_effect = _card_effect(card, "on_play_steal")
+            damage_hero_effect = _card_effect(card, "on_play_damage_hero")
+            heal_hero_effect = _card_effect(card, "on_play_heal_hero")
             summoned_card = None
             summoned_card_id = None
             if summon_effect:
@@ -1386,6 +1407,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 "attacked_turn": -1,
                 "attack_count": 0,
                 "shield": _card_has_effect(card, "shield"),
+                "rebirth_available": _card_has_effect(card, "rebirth"),
             }
             if invulnerability_effect:
                 # Current turn N and the next own turn N+1 are protected.
@@ -1401,6 +1423,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 # Copy the visible unit's active shield state; other temporary statuses
                 # remain attached to their original battlefield instance.
                 source_unit["shield"] = bool(copy_target_unit.get("shield") or _card_has_effect(copied_card, "shield"))
+                source_unit["rebirth_available"] = bool(copy_target_unit.get("rebirth_available", _card_has_effect(copied_card, "rebirth")))
             units.insert(insert_index, source_unit)
             played[insert_index] = int(source_unit["card_id"])
 
@@ -1439,6 +1462,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                     "attacked_turn": -1,
                     "attack_count": 0,
                     "shield": _card_has_effect(summoned_card, "shield"),
+                    "rebirth_available": _card_has_effect(summoned_card, "rebirth"),
                 }
                 played.insert(insert_index + 1, summoned_card_id)
                 units.insert(insert_index + 1, summoned_unit)
@@ -1451,6 +1475,14 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 }
 
             new_charges = charges - cost
+
+            # Steal one random card from the opponent. A card was just removed
+            # from our own hand, so a normal full hand has a free slot for it.
+            if steal_effect and enemy_hand:
+                stolen_index = random.randrange(len(enemy_hand))
+                stolen_card_id = int(enemy_hand.pop(stolen_index))
+                if len(hand) < 5:
+                    hand.append(stolen_card_id)
 
             # Discharge delays the opponent's next charge-cap increase by one.
             discharge_event = None
@@ -1473,6 +1505,33 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             # On-play effects resolve exactly once as part of this atomic play action.
             # The played card has already been removed from hand, so the endpoint cannot trigger it again.
             # Fatigue: each failed draw from an empty deck deals 1, 2, 3... damage.
+            hero_effect_events = []
+            if damage_hero_effect:
+                target_player_id = p2 if is_p1 else p1
+                if is_p1:
+                    hp2 = max(0, int(hp2) - max(1, int(damage_hero_effect.get("damage", 1) or 1)))
+                else:
+                    hp1 = max(0, int(hp1) - max(1, int(damage_hero_effect.get("damage", 1) or 1)))
+                hero_effect_events.append({
+                    "event_id": time.time_ns(), "target_player_id": str(target_player_id),
+                    "effect": "damage", "amount": max(1, int(damage_hero_effect.get("damage", 1) or 1)),
+                })
+            if heal_hero_effect:
+                target_player_id = p1 if is_p1 else p2
+                if is_p1:
+                    old_hp = int(hp1)
+                    hp1 = min(20, old_hp + max(1, int(heal_hero_effect.get("amount", 1) or 1)))
+                    actual_heal = hp1 - old_hp
+                else:
+                    old_hp = int(hp2)
+                    hp2 = min(20, old_hp + max(1, int(heal_hero_effect.get("amount", 1) or 1)))
+                    actual_heal = hp2 - old_hp
+                if actual_heal > 0:
+                    hero_effect_events.append({
+                        "event_id": time.time_ns(), "target_player_id": str(target_player_id),
+                        "effect": "heal", "amount": actual_heal,
+                    })
+
             if _card_has_effect(card, "on_play_draw"):
                 if deck:
                     drawn_card_id = int(deck.pop(0))
@@ -1491,16 +1550,16 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                         hp2 -= fatigue2
                         last_burn = {"fatigue_damage": fatigue2, "event_id": time.time_ns()}
 
-            winner_id = (p2 if is_p1 else p1) if (hp1 if is_p1 else hp2) <= 0 else None
+            winner_id = p2 if int(hp1) <= 0 else p1 if int(hp2) <= 0 else None
             if is_p1:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET player1_hand=%s::jsonb, player1_deck=%s::jsonb, player1_played=%s::jsonb, player1_units=%s::jsonb, player2_units=%s::jsonb, player1_charges=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player1_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
-                    (json.dumps(hand), json.dumps(deck), json.dumps(played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp1, fatigue1, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, winner_id, winner_id, winner_id, time.time(), lobby_id),
+                    "UPDATE miniapp_match_lobbies SET player1_hand=%s::jsonb, player2_hand=%s::jsonb, player1_deck=%s::jsonb, player1_played=%s::jsonb, player1_units=%s::jsonb, player2_units=%s::jsonb, player1_charges=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player1_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp1, fatigue1, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
                 )
             else:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET player2_hand=%s::jsonb, player2_deck=%s::jsonb, player2_played=%s::jsonb, player2_units=%s::jsonb, player1_units=%s::jsonb, player2_charges=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player2_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
-                    (json.dumps(hand), json.dumps(deck), json.dumps(played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp2, fatigue2, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, winner_id, winner_id, winner_id, time.time(), lobby_id),
+                    "UPDATE miniapp_match_lobbies SET player2_hand=%s::jsonb, player1_hand=%s::jsonb, player2_deck=%s::jsonb, player2_played=%s::jsonb, player2_units=%s::jsonb, player1_units=%s::jsonb, player2_charges=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player2_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp2, fatigue2, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
                 )
             return {"ok": True, "winner_id": winner_id, "battle": _battle_payload(conn, user_id, payload.init_data, profile) if winner_id is None else None}
     except HTTPException:
@@ -1581,6 +1640,7 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
             mercenary_card_ids = []
             dodge_unit_ids = []
             mercenary_unit_ids = []
+            rebirth_unit_ids = []
 
             target_turn_no = int(turns2 if is_p1 else turns1)
 
@@ -1599,6 +1659,15 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                     shield_break_unit_ids.append(str(unit["unit_id"]))
                 else:
                     unit["hp"] = int(unit.get("hp", 0)) - damage
+                    if int(unit.get("hp", 0)) <= 0:
+                        can_rebirth = unit.get("rebirth_available")
+                        if can_rebirth is None:
+                            can_rebirth = _unit_has_effect(unit, catalogue, "rebirth")
+                        if can_rebirth:
+                            unit["hp"] = 1
+                            unit["rebirth_available"] = False
+                            unit["rebirth_event_id"] = time.time_ns()
+                            rebirth_unit_ids.append(str(unit.get("unit_id")))
 
             winner_id = None
             if payload.target_type == "hero":
@@ -1648,6 +1717,7 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                 "mercenary_card_ids": mercenary_card_ids,
                 "dodge_unit_ids": dodge_unit_ids,
                 "mercenary_unit_ids": mercenary_unit_ids,
+                "rebirth_unit_ids": rebirth_unit_ids,
             }
             if is_p1:
                 conn.execute("UPDATE miniapp_match_lobbies SET player1_units=%s::jsonb, player2_units=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, winner_id=%s, last_attack=%s::jsonb, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
@@ -1739,9 +1809,18 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
                         unit.pop("burn_damage", None)
                         unit.pop("burn_source_unit_id", None)
 
-                # A unit destroyed by Burn is removed before its other start-of-turn effects.
+                # Rebirth can rescue this specific unit once, including lethal Burn damage.
                 if int(unit.get("hp", 0)) <= 0:
-                    continue
+                    can_rebirth = unit.get("rebirth_available")
+                    if can_rebirth is None:
+                        can_rebirth = _unit_has_effect(unit, turn_catalogue, "rebirth")
+                    if can_rebirth:
+                        unit["hp"] = 1
+                        unit["rebirth_available"] = False
+                        unit["rebirth_event_id"] = time.time_ns()
+                    else:
+                        # A unit destroyed by Burn is removed before other start-of-turn effects.
+                        continue
 
                 if _unit_has_effect(unit, turn_catalogue, "transformation"):
                     # Swap the current attack and current health. Do not use max_hp:
