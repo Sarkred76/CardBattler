@@ -155,8 +155,8 @@ const ABILITY_DICTIONARY = [
   { type: 'on_play_copy', name: 'Копирование', icon: '🪞', description: 'При розыгрыше выберите любую карту на поле боя. Эта карта станет её копией: получит её изображение, характеристики и способности.', timing: 'Срабатывает один раз при розыгрыше. On-play эффекты скопированной карты повторно не запускаются.' },
   { type: 'rebirth', name: 'Возрождение', icon: '♻', description: 'После первого смертельного урона карта один раз возрождается с 1 здоровьем. После этого она может быть уничтожена обычным образом.', timing: 'Постоянный эффект с одним зарядом: доступен, пока карта не возродилась впервые.' },
   { type: 'on_play_steal', name: 'Кража карты', icon: '▶', description: 'При розыгрыше случайная карта из руки противника переходит в вашу руку.', timing: 'Срабатывает один раз сразу после розыгрыша. Если рука противника пуста, эффект ничего не меняет.' },
-  { type: 'on_play_damage_hero', name: 'Урон герою', icon: '▶', description: 'При розыгрыше наносит 1 урон герою противника.', timing: 'Срабатывает один раз сразу после розыгрыша карты.' },
-  { type: 'on_play_heal_hero', name: 'Лечение героя', icon: '▶', description: 'При розыгрыше восстанавливает вашему герою 1 здоровье, не выше максимального значения.', timing: 'Срабатывает один раз сразу после розыгрыша карты.' },
+  { type: 'on_play_damage_hero', name: 'Урон герою 1', icon: '▶', description: 'При розыгрыше наносит 1 урон герою противника.', timing: 'Срабатывает один раз сразу после розыгрыша карты.' },
+  { type: 'on_play_heal_hero', name: 'Лечение героя 1', icon: '▶', description: 'При розыгрыше восстанавливает вашему герою 1 здоровье, не выше максимального значения.', timing: 'Срабатывает один раз сразу после розыгрыша карты.' },
   { type: 'acrobat', name: 'Акробат', icon: '🤸', description: 'При каждом получении урона имеет 33% шанс полностью уклониться от него.', timing: 'Проверяется отдельно при каждом получении урона.' },
   { type: 'transformation', name: 'Трансформация', icon: '🔄', description: 'В начале каждого своего хода меняет местами атаку и текущее здоровье.', timing: 'Срабатывает в начале каждого вашего хода.' },
   { type: 'mercenary', name: 'Наёмник', icon: '🎯', description: 'Если эта карта уничтожает вражескую карту, получает +1 к атаке и +1 к здоровью.', timing: 'Срабатывает каждый раз, когда эта карта добивает другую карту.' },
@@ -185,8 +185,8 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       else if (type === 'on_play_invulnerability') badge = '▶ НЕУЯЗВИМОСТЬ';
       else if (type === 'on_play_copy') badge = '▶ КОПИРОВАНИЕ';
       else if (type === 'on_play_steal') badge = '▶ КРАЖА КАРТЫ';
-      else if (type === 'on_play_damage_hero') badge = '▶ УРОН ГЕРОЮ';
-      else if (type === 'on_play_heal_hero') badge = '▶ ЛЕЧЕНИЕ ГЕРОЯ';
+      else if (type === 'on_play_damage_hero') badge = '▶ УРОН ГЕРОЮ 1';
+      else if (type === 'on_play_heal_hero') badge = '▶ ЛЕЧЕНИЕ ГЕРОЯ 1';
       else if (type === 'summon') badge = `▶ ПРИЗЫВ: ${String(effect.summon_card_title || (effect.card_id ? `#${effect.card_id}` : 'НЕ НАСТРОЕН')).toLocaleUpperCase('ru-RU')}`;
       const shortDescriptions: Record<string, string> = {
         defender: 'Противник может атаковать только карты с «Защитником», пока они есть на поле.',
