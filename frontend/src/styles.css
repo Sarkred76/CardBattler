@@ -373,7 +373,7 @@ h1, h2, p { margin-top: 0; }
 .battle-opponent-hero { position:relative; align-self:flex-start; }
 .battle-player-hero { align-self:flex-end; }
 .battle-avatar-wrap { flex:0 0 55px; width:55px; height:55px; display:grid; place-items:center; overflow:hidden; border:2px solid #b99b63; border-radius:50%; color:#e4cf9f; background:#282d38; font-size:26px; }
-.battle-avatar-wrap img { width:100%; height:100%; object-fit:cover; }
+.battle-avatar-wrap img, .battle-avatar-wrap video { width:100%; height:100%; object-fit:cover; }
 .battle-hero-meta { min-width:0; display:flex; flex-direction:column; gap:9px; }
 .battle-hero-meta>b { overflow:hidden; color:#f1e7d5; font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
 .battle-health { display:inline-flex; align-items:center; gap:6px; width:max-content; padding:4px 9px; border:1px solid rgba(203,93,91,.45); border-radius:20px; color:#f18d86; background:rgba(160,47,52,.16); font-size:12px; }
@@ -439,7 +439,7 @@ h1, h2, p { margin-top: 0; }
 .battle-hand-cards { min-height:0; }
 .battle-hand-card { position:relative; width:clamp(76px,8.2vw,118px); flex:0 1 118px; padding:4px; }
 .battle-card-art { position:relative; width:100%; aspect-ratio:5/7; overflow:hidden; border-radius:3px; background:#252b37; }
-.battle-card-art img,.battle-card-art .battle-card-placeholder { display:block; width:100%; height:100%; aspect-ratio:auto; object-fit:cover; border-radius:3px; }
+.battle-card-art img,.battle-card-art video,.battle-card-art .battle-card-placeholder { display:block; width:100%; height:100%; aspect-ratio:auto; object-fit:cover; border-radius:3px; }
 .battle-card-badge { position:absolute; z-index:1; display:grid; min-width:22px; min-height:22px; padding:2px 4px; place-items:center; border:1px solid rgba(255,255,255,.55); border-radius:50%; color:#fff; font-size:clamp(9px,.8vw,12px); font-weight:800; line-height:1; text-shadow:0 1px 3px #000; box-shadow:0 2px 5px rgba(0,0,0,.45); }
 .battle-card-cost { top:4px; left:4px; background:linear-gradient(145deg,#287cae,#123b68); }
 .battle-card-attack { bottom:4px; left:4px; background:linear-gradient(145deg,#c27b35,#713d20); }
@@ -1119,7 +1119,7 @@ h1, h2, p { margin-top: 0; }
   background:rgba(255,255,255,.055); color:#f4f7fb; cursor:pointer;
 }
 .battle-ability-target-card:disabled { opacity:.45; cursor:not-allowed; }
-.battle-ability-target-card img { width:100%; max-width:76px; aspect-ratio:5/7; object-fit:cover; border-radius:6px; }
+.battle-ability-target-card img, .battle-ability-target-card video { width:100%; max-width:76px; aspect-ratio:5/7; object-fit:cover; border-radius:6px; }
 .battle-ability-target-card>span { display:grid; place-items:center; width:100%; max-width:76px; aspect-ratio:5/7; font-size:30px; color:#d5c18b; }
 .battle-ability-target-card>b { width:100%; overflow-wrap:anywhere; font-size:10px; line-height:1.2; }
 .battle-ability-target-card>small { color:#9edcff; font-size:8px; font-weight:900; letter-spacing:.04em; }
@@ -1358,7 +1358,8 @@ h1, h2, p { margin-top: 0; }
   background: #252b37;
 }
 
-.battle-card-art > img {
+.battle-card-art > img,
+.battle-card-art > video {
   width: 100%;
   height: 100%;
   display: block;
@@ -2651,7 +2652,9 @@ h1, h2, p { margin-top: 0; }
   overflow:hidden;
 }
 .battle-opponent-hero .battle-avatar-wrap img,
-.battle-player-hero .battle-avatar-wrap img {
+.battle-opponent-hero .battle-avatar-wrap video,
+.battle-player-hero .battle-avatar-wrap img,
+.battle-player-hero .battle-avatar-wrap video {
   width:100%; height:100%; object-fit:cover; border-radius:50%;
 }
 .battle-opponent-hero .battle-hero-meta,
