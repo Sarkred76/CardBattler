@@ -150,6 +150,9 @@ const ABILITY_DICTIONARY = [
   { type: 'shield', name: 'Щит', icon: '🛡', description: 'Поглощает первый полученный картой урон — как от атаки противника, так и от ответного удара после собственной атаки.', timing: 'Действует, пока щит не поглотит первый урон. После этого щит ломается.' },
   { type: 'double_attack', name: 'Двойная атака', icon: '⚔', description: 'Позволяет этой карте атаковать дважды за один ход.', timing: 'Постоянный эффект: действует всё время, пока карта находится на поле боя.' },
   { type: 'speed', name: 'Скорость', icon: '💨', description: 'Карта может атаковать сразу после розыгрыша, не дожидаясь следующего хода.', timing: 'Постоянный эффект: отменяет ожидание одного хода после розыгрыша.' },
+  { type: 'fear', name: 'Страх', icon: '😨', description: 'Все карты противника получают −1 к атаке, пока эта карта находится на поле боя. Эффекты нескольких источников Страха складываются.', timing: 'Постоянная аура: действует всё время, пока карта находится на поле боя.' },
+  { type: 'poison', name: 'Яд', icon: '☠', description: 'Когда эта карта атакует карту противника, цель получает смертельный удар. Активный Щит поглощает попадание и снимается; Возрождение может спасти цель один раз.', timing: 'Постоянный эффект: действует при каждой атаке этой карты по другой карте.' },
+  { type: 'inspiration', name: 'Воодушевление', icon: '✨', description: 'Пока эта карта находится на поле боя, все ваши карты, включая её саму, получают указанную прибавку к атаке или здоровью. Тип характеристики и величина бонуса настраиваются отдельно для каждой карты. Бонусы нескольких источников складываются.', timing: 'Постоянная аура: действует всё время, пока карта находится на поле боя.' },
   { type: 'on_play_burn', name: 'Ожог', icon: '🔥', description: 'При розыгрыше выберите карту противника. В начале двух следующих ходов её владельца она получает по 1 урону.', timing: 'Срабатывает один раз при розыгрыше. Длительность Ожога — 2 хода цели.' },
   { type: 'on_play_invulnerability', name: 'Неуязвимость', icon: '🟢', description: 'При розыгрыше карта получает защиту от любого урона до конца своего следующего хода.', timing: 'Активируется сразу при розыгрыше и действует весь текущий и следующий ваш ход.' },
   { type: 'on_play_copy', name: 'Копирование', icon: '🪞', description: 'При розыгрыше выберите любую карту на поле боя. Эта карта станет её копией: получит её изображение, характеристики и способности.', timing: 'Срабатывает один раз при розыгрыше. On-play эффекты скопированной карты повторно не запускаются.' },
@@ -174,9 +177,16 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       const type = String(effect.type).toLowerCase();
       const definition = ABILITY_DICTIONARY.find((item) => item.type === type);
       if (!definition && !effect.description) return null;
+      const inspirationAmountRaw = Number(effect.amount ?? 1);
+      const inspirationAmount = Number.isFinite(inspirationAmountRaw) ? Math.max(0, Math.min(99, Math.trunc(inspirationAmountRaw))) : 1;
+      const inspirationStatRaw = String(effect.stat ?? 'attack').trim().toLowerCase();
+      const inspirationStat = ['health', 'hp', 'здоровье', 'здоровья'].includes(inspirationStatRaw) ? 'health' : 'attack';
+      const inspirationStatLabel = inspirationStat === 'health' ? 'здоровью' : 'атаке';
       const name = type === 'summon'
         ? `Призыв: ${String(effect.summon_card_title || (effect.card_id ? `карта #${effect.card_id}` : 'карта не настроена'))}`
-        : (definition?.name || String(effect.type));
+        : type === 'inspiration'
+          ? `+${inspirationAmount} к ${inspirationStatLabel}`
+          : (definition?.name || String(effect.type));
       let badge = `${definition?.icon || '✦'} ${name.toLocaleUpperCase('ru-RU')}`;
       if (type === 'on_play_draw') badge = '▶ ВЗЯТЬ КАРТУ';
       else if (type === 'on_play_extra_charge') badge = '▶ +1 ЗАРЯД В СЛЕДУЮЩИЙ ХОД';
@@ -187,6 +197,7 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       else if (type === 'on_play_steal') badge = '▶ КРАЖА КАРТЫ';
       else if (type === 'on_play_damage_hero') badge = '▶ УРОН ГЕРОЮ 1';
       else if (type === 'on_play_heal_hero') badge = '▶ ЛЕЧЕНИЕ ГЕРОЯ 1';
+      else if (type === 'inspiration') badge = '✨';
       else if (type === 'summon') badge = `▶ ПРИЗЫВ: ${String(effect.summon_card_title || (effect.card_id ? `#${effect.card_id}` : 'НЕ НАСТРОЕН')).toLocaleUpperCase('ru-RU')}`;
       const shortDescriptions: Record<string, string> = {
         defender: 'Противник может атаковать только карты с «Защитником», пока они есть на поле.',
@@ -210,6 +221,9 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         mercenary: 'Уничтожив карту противника, получает +1 к атаке и здоровью.',
         venom: 'В начале вашего хода получает +2 к атаке. Бонусы накапливаются.',
         regeneration: 'В начале вашего хода восстанавливает 1 здоровье.',
+        fear: 'Карты противника получают −1 к атаке, пока источник Страха находится на поле.',
+        poison: 'При атаке по карте противника наносит смертельный удар. Щит поглощает попадание.',
+        inspiration: `Пока эта карта на поле, ваши карты получают +${inspirationAmount} к ${inspirationStatLabel}. Бонусы складываются.`,
       };
       return {
         type,
