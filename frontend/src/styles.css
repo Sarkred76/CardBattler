@@ -3585,3 +3585,62 @@ h1, h2, p { margin-top: 0; }
 @media (prefers-reduced-motion:reduce) {
   .battle-hero-ability-hit { animation:none !important; }
 }
+
+/* Deck average cost: compact value next to the deck title and count. */
+.deck-average-cost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid rgba(105, 174, 231, .28);
+  border-radius: 5px;
+  color: #b9ddff;
+  background: rgba(36, 91, 137, .18);
+  font-size: 10px;
+  font-weight: 850;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.deck-builder-heading .deck-average-cost { color: #b9ddff; }
+@media (max-width: 700px) {
+  .deck-average-cost { padding: 1px 4px; font-size: 8px; }
+}
+
+/* A small, steady blue highlight shows friendly units that are ready to attack. */
+.battle-own-unit.unit-can-attack {
+  filter: drop-shadow(0 0 6px rgba(89, 210, 255, .48));
+}
+.battle-own-unit.unit-can-attack .battle-card-art {
+  outline: 1px solid rgba(126, 223, 255, .46);
+  outline-offset: 1px;
+  box-shadow: inset 0 0 0 1.5px rgba(119, 219, 255, .72), 0 0 9px rgba(79, 190, 255, .28);
+}
+
+/* Defender: a translucent shield-shaped outline around the whole battlefield card. */
+.battle-table-card.battle-card-defender { isolation: isolate; }
+.battle-defender-shield {
+  position: absolute;
+  z-index: 4;
+  inset: -7px -7px -6px;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(0 0 5px rgba(104, 199, 255, .42));
+  clip-path: polygon(50% 0%, 96% 15%, 90% 62%, 50% 100%, 10% 62%, 4% 15%);
+  background: linear-gradient(145deg, rgba(152, 225, 255, .9), rgba(75, 157, 219, .52) 48%, rgba(166, 229, 255, .88));
+  opacity: .84;
+}
+.battle-defender-shield i {
+  position: absolute;
+  inset: 2px;
+  display: block;
+  clip-path: polygon(50% 0%, 96% 15%, 90% 62%, 50% 100%, 10% 62%, 4% 15%);
+  background: linear-gradient(150deg, rgba(8, 24, 42, .05), rgba(21, 70, 105, .13));
+}
+@media (prefers-reduced-motion: reduce) {
+  .battle-own-unit.unit-can-attack .battle-card-art { animation: none !important; }
+}
+
+.battle-card-defender .battle-card-abilities { position: relative; z-index: 5; }
