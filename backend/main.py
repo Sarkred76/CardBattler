@@ -776,6 +776,135 @@ def _unit_has_effect(unit: dict[str, Any], catalogue: dict[int, dict[str, Any]],
     return _card_has_effect(card, effect_type)
 
 
+def _inspiration_settings(card: dict[str, Any] | None) -> tuple[str, int]:
+    """Return the configured Inspiration stat and amount. Old cards default to +1 attack."""
+    effect = _card_effect(card, "inspiration")
+    if not effect:
+        return "attack", 0
+    raw_stat = (card or {}).get("inspiration_stat", effect.get("stat", "attack"))
+    stat = str(raw_stat or "attack").strip().lower()
+    if stat in {"hp", "health", "здоровье", "здоровья"}:
+        stat = "health"
+    elif stat in {"attack", "атака", "атаку"}:
+        stat = "attack"
+    else:
+        stat = "attack"
+    raw_amount = (card or {}).get("inspiration_amount", effect.get("amount", 1))
+    try:
+        amount = max(0, min(99, int(raw_amount)))
+    except (TypeError, ValueError):
+        try:
+            amount = max(0, min(99, int(effect.get("amount", 1))))
+        except (TypeError, ValueError):
+            amount = 1
+    return stat, amount
+
+
+def _inspiration_attack_amount(card: dict[str, Any] | None) -> int:
+    stat, amount = _inspiration_settings(card)
+    return amount if stat == "attack" else 0
+
+
+def _inspiration_health_amount(card: dict[str, Any] | None) -> int:
+    stat, amount = _inspiration_settings(card)
+    return amount if stat == "health" else 0
+
+
+def _sync_inspiration_health_auras(
+    units: list[dict[str, Any]] | None,
+    catalogue: dict[int, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Apply/remove continuous Inspiration health bonuses on a team's units.
+
+    The bonus increases both current and maximum health while its source is on
+    the board. ``inspiration_health_bonus_applied`` tracks the amount already
+    included in the unit's saved stats, so repeated syncs never stack it twice.
+    If losing an aura reduces a unit to zero, Rebirth may rescue it once.
+    """
+    current_units = list(units or [])
+    # Removing a source can remove health from several other units and cause a
+    # chain of deaths. Recalculate until the team reaches a stable state.
+    for _ in range(len(current_units) + 2):
+        total_bonus = 0
+        for source in current_units:
+            try:
+                source_card = catalogue.get(int(source.get("card_id", 0)))
+            except (TypeError, ValueError):
+                source_card = None
+            total_bonus += _inspiration_health_amount(source_card)
+
+        for unit in current_units:
+            old_bonus = max(0, int(unit.get("inspiration_health_bonus_applied", 0) or 0))
+            delta = total_bonus - old_bonus
+            if delta:
+                current_hp = int(unit.get("hp", 0) or 0)
+                current_max_hp = int(unit.get("max_hp", current_hp) or current_hp)
+                unit["hp"] = current_hp + delta
+                unit["max_hp"] = max(1, current_max_hp + delta)
+            unit["inspiration_health_bonus_applied"] = total_bonus
+
+        dead_units = [unit for unit in current_units if int(unit.get("hp", 0) or 0) <= 0]
+        if not dead_units:
+            break
+
+        removed_any = False
+        surviving_units: list[dict[str, Any]] = []
+        for unit in current_units:
+            if int(unit.get("hp", 0) or 0) <= 0:
+                try:
+                    card = catalogue.get(int(unit.get("card_id", 0)))
+                except (TypeError, ValueError):
+                    card = None
+                can_rebirth = unit.get("rebirth_available")
+                if can_rebirth is None:
+                    can_rebirth = _card_has_effect(card, "rebirth")
+                if can_rebirth:
+                    unit["hp"] = 1
+                    unit["max_hp"] = max(1, int(unit.get("max_hp", 1) or 1))
+                    unit["rebirth_available"] = False
+                    unit["rebirth_event_id"] = time.time_ns()
+                else:
+                    removed_any = True
+                    continue
+            surviving_units.append(unit)
+        current_units = surviving_units
+        if not removed_any:
+            break
+    return current_units
+
+
+def _effective_unit_attack(
+    unit: dict[str, Any],
+    allies: list[dict[str, Any]],
+    enemies: list[dict[str, Any]],
+    catalogue: dict[int, dict[str, Any]],
+) -> int:
+    """Calculate an on-board unit's attack after continuous Fear/Inspiration auras."""
+    try:
+        card_id = int(unit.get("card_id", 0))
+    except (TypeError, ValueError):
+        card_id = 0
+    card = catalogue.get(card_id) or {}
+    try:
+        base_attack = int(unit.get("attack", card.get("attack", 0)) or 0)
+    except (TypeError, ValueError):
+        base_attack = int(card.get("attack", 0) or 0)
+
+    inspiration_bonus = 0
+    for ally in allies or []:
+        try:
+            ally_card = catalogue.get(int(ally.get("card_id", 0)))
+        except (TypeError, ValueError):
+            ally_card = None
+        inspiration_bonus += _inspiration_attack_amount(ally_card)
+
+    fear_penalty = sum(
+        1 for enemy in (enemies or [])
+        if _unit_has_effect(enemy, catalogue, "fear")
+    )
+    return max(0, base_attack + inspiration_bonus - fear_penalty)
+
+
 def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any]) -> dict[str, Any]:
     """Build the authoritative battlefield snapshot for the current player."""
     lobby = conn.execute(
@@ -815,7 +944,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             if not isinstance(raw_effect, dict):
                 continue
             effect = dict(raw_effect)
-            if str(effect.get("type", "")).lower() == "summon":
+            effect_type = str(effect.get("type", "")).lower()
+            if effect_type == "summon":
                 try:
                     summoned_id = int(effect.get("card_id") or source_card.get("summon_card_id") or 0)
                 except (TypeError, ValueError):
@@ -824,6 +954,10 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
                 if summoned_card:
                     effect["summon_card_title"] = summoned_card.get("title") or f"Карта #{summoned_id}"
                     effect["card_id"] = summoned_id
+            elif effect_type == "inspiration":
+                stat, amount = _inspiration_settings(source_card)
+                effect["stat"] = stat
+                effect["amount"] = amount
             serialized.append(effect)
         return serialized
 
@@ -862,10 +996,12 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         return result
     own_units = p1_units if is_first else p2_units
     opponent_units = p2_units if is_first else p1_units
+    own_units = _sync_inspiration_health_auras(list(own_units or []), catalogue)
+    opponent_units = _sync_inspiration_health_auras(list(opponent_units or []), catalogue)
     own_turn_count = conn.execute("SELECT player1_turns, player2_turns FROM miniapp_match_lobbies WHERE lobby_id=%s", (lobby_id,)).fetchone()
     current_turn_count = int((own_turn_count[0] if is_first else own_turn_count[1]) or 0)
     opponent_turn_count = int((own_turn_count[1] if is_first else own_turn_count[0]) or 0)
-    def serialize_units(units):
+    def serialize_units(units, allies, enemies):
         result = []
         for unit in (units or []):
             card_id = int(unit.get("card_id", 0))
@@ -873,7 +1009,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             if not cards:
                 continue
             card = cards[0]
-            card["attack"] = int(unit.get("attack", card["attack"]))
+            card["attack"] = _effective_unit_attack(unit, allies or [], enemies or [], catalogue)
             card["hp"] = int(unit.get("hp", card["hp"]))
             card["unit_instance_id"] = str(unit.get("unit_id") or f"own-{len(result)}-{card_id}")
             card["transform_event_id"] = unit.get("transform_event_id")
@@ -890,12 +1026,12 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             card["can_attack"] = (has_speed or int(unit.get("summoned_turn", 0)) < current_turn_count) and attack_count < max_attacks
             result.append(card)
         return result
-    own_played = serialize_units(own_units)
+    own_played = serialize_units(own_units, own_units or [], opponent_units or [])
     opponent_played = serialize_played_cards(p2_played if is_first else p1_played)
     # Opponent card health is read from the opponent's persistent unit state.
     for index, (card, unit) in enumerate(zip(opponent_played, opponent_units or [])):
         card["unit_instance_id"] = str(unit.get("unit_id") or f"opponent-{index}-{card['id']}")
-        card["attack"] = int(unit.get("attack", card["attack"]))
+        card["attack"] = _effective_unit_attack(unit, opponent_units or [], own_units or [], catalogue)
         card["hp"] = int(unit.get("hp", card["hp"]))
         card["transform_event_id"] = unit.get("transform_event_id")
         card["shield_active"] = bool(unit.get("shield", False))
@@ -1418,8 +1554,10 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 copied_card = catalogue[copied_card_id]
                 source_unit["card_id"] = copied_card_id
                 source_unit["attack"] = max(0, int(copy_target_unit.get("attack", copied_card.get("attack", 0)) or 0))
-                source_unit["hp"] = max(1, int(copy_target_unit.get("hp", copied_card.get("hp", 1)) or 1))
-                source_unit["max_hp"] = max(1, int(copy_target_unit.get("max_hp", copied_card.get("hp", source_unit["hp"])) or source_unit["hp"]))
+                copied_health_aura = max(0, int(copy_target_unit.get("inspiration_health_bonus_applied", 0) or 0))
+                source_unit["hp"] = max(1, int(copy_target_unit.get("hp", copied_card.get("hp", 1)) or 1) - copied_health_aura)
+                source_unit["max_hp"] = max(1, int(copy_target_unit.get("max_hp", copied_card.get("hp", source_unit["hp"])) or source_unit["hp"]) - copied_health_aura)
+                source_unit["inspiration_health_bonus_applied"] = 0
                 # Copy the visible unit's active shield state; other temporary statuses
                 # remain attached to their original battlefield instance.
                 source_unit["shield"] = bool(copy_target_unit.get("shield") or _card_has_effect(copied_card, "shield"))
@@ -1473,6 +1611,9 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                     "summoned_unit_id": summoned_unit_id,
                     "card_id": summoned_card_id,
                 }
+
+            units = _sync_inspiration_health_auras(units, catalogue)
+            played = [int(unit.get("card_id", 0)) for unit in units if int(unit.get("card_id", 0) or 0) > 0]
 
             new_charges = charges - cost
 
@@ -1594,8 +1735,11 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
             is_p1 = user_id == p1
             own = list((units1 if is_p1 else units2) or [])
             enemy = list((units2 if is_p1 else units1) or [])
-            own_ids = list((played1 if is_p1 else played2) or [])
-            enemy_ids = list((played2 if is_p1 else played1) or [])
+            catalogue = {item["id"]: item for item in read_card_catalogue()}
+            own = _sync_inspiration_health_auras(own, catalogue)
+            enemy = _sync_inspiration_health_auras(enemy, catalogue)
+            own_ids = [int(unit.get("card_id", 0)) for unit in own if int(unit.get("card_id", 0) or 0) > 0]
+            enemy_ids = [int(unit.get("card_id", 0)) for unit in enemy if int(unit.get("card_id", 0) or 0) > 0]
             turn_no = int(turns1 if is_p1 else turns2)
             # Every battlefield copy has its own identity, even when card IDs match.
             for unit in own + enemy:
@@ -1610,7 +1754,6 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
             )
             if not attacker or int(attacker.get("card_id", 0)) != payload.attacker_card_id:
                 raise HTTPException(status_code=409, detail="Атакующая карта не найдена.")
-            catalogue = {item["id"]: item for item in read_card_catalogue()}
             has_speed = _unit_has_effect(attacker, catalogue, "speed")
             if int(attacker.get("summoned_turn", 0)) >= turn_no and not has_speed:
                 raise HTTPException(status_code=409, detail="Карта не может атаковать в ход, когда она была разыграна.")
@@ -1632,7 +1775,8 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                 )
                 if not has_valid_defender_target:
                     raise HTTPException(status_code=409, detail="Пока на поле есть «Защитник», атаковать можно только карты с этой способностью.")
-            attack_value = max(0, int(attacker.get("attack", catalogue.get(int(attacker.get("card_id", 0)), {}).get("attack") or 0)))
+            attack_value = _effective_unit_attack(attacker, own, enemy, catalogue)
+            attacker_has_poison = _unit_has_effect(attacker, catalogue, "poison")
             attacker["attacked_turn"] = turn_no
             attacker["attack_count"] = previous_attack_count + 1
             shield_break_unit_ids = []
@@ -1649,14 +1793,17 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                     return
                 if int(unit.get("invulnerable_until_turn", -1) or -1) >= target_turn_no:
                     return
-                if _unit_has_effect(unit, catalogue, "acrobat") and __import__("random").random() < (1.0 / 3.0):
-                    dodge_card_ids.append(int(unit.get("card_id", 0)))
-                    dodge_unit_ids.append(str(unit.get("unit_id")))
-                    return
+                # Shield always absorbs the first incoming hit before any dodge roll.
+                # This is important for Poison: a shielded card loses the shield, not its life.
                 if unit.get("shield"):
                     unit["shield"] = False
                     unit["shield_break_event_id"] = int(time.time() * 1000)
                     shield_break_unit_ids.append(str(unit["unit_id"]))
+                    return
+                if _unit_has_effect(unit, catalogue, "acrobat") and __import__("random").random() < (1.0 / 3.0):
+                    dodge_card_ids.append(int(unit.get("card_id", 0)))
+                    dodge_unit_ids.append(str(unit.get("unit_id")))
+                    return
                 else:
                     unit["hp"] = int(unit.get("hp", 0)) - damage
                     if int(unit.get("hp", 0)) <= 0:
@@ -1689,8 +1836,12 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                 )
                 if not target or (payload.target_card_id is not None and int(target.get("card_id", 0)) != payload.target_card_id):
                     raise HTTPException(status_code=409, detail="Целевая карта уже покинула поле боя.")
-                defender_attack = max(0, int(target.get("attack", catalogue.get(int(target["card_id"]), {}).get("attack") or 0)))
-                apply_unit_damage(target, attack_value)
+                defender_attack = _effective_unit_attack(target, enemy, own, catalogue)
+                # Poison is a lethal hit against a battlefield card. Existing damage
+                # handling still applies first: invulnerability blocks it, Acrobat may
+                # dodge it, Shield absorbs it, and Rebirth can rescue the target once.
+                target_damage = max(1, int(target.get("hp", 0) or 0)) if attacker_has_poison else attack_value
+                apply_unit_damage(target, target_damage)
                 apply_unit_damage(attacker, defender_attack)
                 if int(target["hp"]) <= 0:
                     if _unit_has_effect(attacker, catalogue, "mercenary"):
@@ -1704,6 +1855,10 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                 if int(attacker["hp"]) <= 0:
                     own = [u for u in own if u is not attacker]
                     own_ids = [int(u["card_id"]) for u in own]
+            own = _sync_inspiration_health_auras(own, catalogue)
+            enemy = _sync_inspiration_health_auras(enemy, catalogue)
+            own_ids = [int(unit.get("card_id", 0)) for unit in own if int(unit.get("card_id", 0) or 0) > 0]
+            enemy_ids = [int(unit.get("card_id", 0)) for unit in enemy if int(unit.get("card_id", 0) or 0) > 0]
             attack_event = {
                 "event_id": int(time.time() * 1000),
                 "attacker_id": user_id,
@@ -1845,7 +2000,7 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
                 if int(unit.get("hp", 0)) > 0:
                     surviving_units.append(unit)
 
-            next_units = surviving_units
+            next_units = _sync_inspiration_health_auras(surviving_units, turn_catalogue)
             next_played = [int(unit.get("card_id", 0)) for unit in next_units if int(unit.get("card_id", 0)) > 0]
             burn_event = None
             if deck:
