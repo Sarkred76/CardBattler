@@ -1788,10 +1788,12 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
 
             target_turn_no = int(turns2 if is_p1 else turns1)
 
-            def apply_unit_damage(unit: dict[str, Any], damage: int) -> None:
+            def apply_unit_damage(unit: dict[str, Any], damage: int, unit_turn_no: int) -> None:
                 if damage <= 0:
                     return
-                if int(unit.get("invulnerable_until_turn", -1) or -1) >= target_turn_no:
+                # The incoming hit may affect either side. Check invulnerability against
+                # the turn counter belonging to the damaged unit, not always the defender.
+                if int(unit.get("invulnerable_until_turn", -1) or -1) >= int(unit_turn_no):
                     return
                 # Shield always absorbs the first incoming hit before any dodge roll.
                 # This is important for Poison: a shielded card loses the shield, not its life.
@@ -1837,12 +1839,16 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                 if not target or (payload.target_card_id is not None and int(target.get("card_id", 0)) != payload.target_card_id):
                     raise HTTPException(status_code=409, detail="Целевая карта уже покинула поле боя.")
                 defender_attack = _effective_unit_attack(target, enemy, own, catalogue)
-                # Poison is a lethal hit against a battlefield card. Existing damage
-                # handling still applies first: invulnerability blocks it, Acrobat may
-                # dodge it, Shield absorbs it, and Rebirth can rescue the target once.
+                target_has_poison = _unit_has_effect(target, catalogue, "poison")
+                # Poison works in both directions: the attacking unit's poison applies
+                # to its target, and the defending unit's poison applies on retaliation.
+                # Existing damage handling still resolves every protection first:
+                # Invulnerability prevents the hit, Acrobat can dodge, Shield absorbs
+                # the first hit, and Rebirth can rescue the unit once.
                 target_damage = max(1, int(target.get("hp", 0) or 0)) if attacker_has_poison else attack_value
-                apply_unit_damage(target, target_damage)
-                apply_unit_damage(attacker, defender_attack)
+                apply_unit_damage(target, target_damage, target_turn_no)
+                retaliation_damage = max(1, int(attacker.get("hp", 0) or 0)) if target_has_poison else defender_attack
+                apply_unit_damage(attacker, retaliation_damage, turn_no)
                 if int(target["hp"]) <= 0:
                     if _unit_has_effect(attacker, catalogue, "mercenary"):
                         attacker["attack"] = int(attacker.get("attack", attack_value)) + 1
