@@ -1194,6 +1194,11 @@ class MatchmakingRequest(BaseModel):
     init_data: str = Field(min_length=1, max_length=16_384)
 
 
+class SpectatorWatchRequest(BaseModel):
+    init_data: str = Field(min_length=1, max_length=16_384)
+    lobby_id: str = Field(min_length=1, max_length=80)
+
+
 class PlayCardRequest(BaseModel):
     init_data: str = Field(min_length=1, max_length=16_384)
     card_id: int = Field(ge=1)
@@ -2082,6 +2087,111 @@ def finish_matchmaking_test(payload: MatchmakingRequest) -> dict[str, Any]:
     except Exception as exc:
         print(f"Matchmaking finish failed: {type(exc).__name__}: {exc}", flush=True)
         raise HTTPException(status_code=503, detail="Не удалось завершить тест матча.") from exc
+
+
+@app.post("/api/spectator/active")
+def spectator_active_matches(payload: MatchmakingRequest) -> dict[str, Any]:
+    """List already-started matches that this viewer is not playing in."""
+    user_id, _profile = verify_miniapp_user(payload.init_data)
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            rows = conn.execute(
+                "SELECT lobby_id, player1_name, player2_name, player1_photo_url, player2_photo_url, "
+                "turn_player_id, player1_id, player2_id, game_started_at, turn_started_at, "
+                "player1_played, player2_played "
+                "FROM miniapp_match_lobbies "
+                "WHERE status='active' AND game_started_at IS NOT NULL "
+                "AND player1_id<>%s AND player2_id<>%s "
+                "ORDER BY created_at DESC LIMIT 50",
+                (user_id, user_id),
+            ).fetchall()
+            matches = []
+            for row in rows:
+                (lobby_id, p1_name, p2_name, p1_photo, p2_photo, turn_player_id,
+                 p1_id, p2_id, started_at, turn_started_at, p1_played, p2_played) = row
+                if str(turn_player_id or "") == str(p1_id):
+                    turn_name = p1_name
+                elif str(turn_player_id or "") == str(p2_id):
+                    turn_name = p2_name
+                else:
+                    turn_name = p1_name
+                matches.append({
+                    "lobby_id": str(lobby_id),
+                    "player1_name": str(p1_name or "Игрок 1"),
+                    "player2_name": str(p2_name or "Игрок 2"),
+                    "player1_photo_url": str(p1_photo or ""),
+                    "player2_photo_url": str(p2_photo or ""),
+                    "turn_player_name": str(turn_name or "Игрок"),
+                    "started_at": float(started_at or 0),
+                    "turn_started_at": float(turn_started_at or 0),
+                    "player1_units_count": len(p1_played or []),
+                    "player2_units_count": len(p2_played or []),
+                })
+            return {"ok": True, "matches": matches}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Spectator list failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось загрузить список активных матчей.") from exc
+
+
+@app.post("/api/spectator/watch")
+def spectator_watch_match(payload: SpectatorWatchRequest) -> dict[str, Any]:
+    """Return a read-only battlefield snapshot oriented toward the player whose turn it is."""
+    viewer_id, _viewer_profile = verify_miniapp_user(payload.init_data)
+    try:
+        from psycopg import connect
+        with connect(get_database_conninfo()) as conn:
+            _ensure_matchmaking_schema(conn)
+            lobby = conn.execute(
+                "SELECT status, player1_id, player1_name, player2_id, player2_name, "
+                "turn_player_id, first_player_id, game_started_at "
+                "FROM miniapp_match_lobbies WHERE lobby_id=%s",
+                (payload.lobby_id,),
+            ).fetchone()
+            if not lobby:
+                raise HTTPException(status_code=404, detail="Матч не найден.")
+            status_value, p1_id, p1_name, p2_id, p2_name, turn_player_id, first_player_id, game_started_at = lobby
+            if str(viewer_id) in {str(p1_id), str(p2_id)}:
+                raise HTTPException(status_code=403, detail="Участники матча не могут входить в режим наблюдателя.")
+            if status_value != "active":
+                return {"ok": True, "status": "finished", "finished": True}
+            if game_started_at is None:
+                raise HTTPException(status_code=409, detail="Матч ещё не начался.")
+
+            # The active player is rendered on the bottom side. When the turn
+            # changes, the spectator's viewpoint automatically flips with it.
+            if str(turn_player_id or "") == str(p1_id):
+                perspective_id, perspective_name = str(p1_id), str(p1_name or "Игрок 1")
+            elif str(turn_player_id or "") == str(p2_id):
+                perspective_id, perspective_name = str(p2_id), str(p2_name or "Игрок 2")
+            else:
+                perspective_id, perspective_name = str(p1_id), str(p1_name or "Игрок 1")
+
+            snapshot = _battle_payload(
+                conn,
+                perspective_id,
+                payload.init_data,
+                {"first_name": perspective_name},
+            )
+            if not snapshot:
+                raise HTTPException(status_code=409, detail="Состояние матча пока недоступно.")
+
+            # A spectator never receives either player's hand contents.
+            snapshot["player_hand_count"] = len(snapshot.get("hand") or [])
+            snapshot["hand"] = []
+            snapshot["is_my_turn"] = False
+            snapshot["is_spectator"] = True
+            snapshot["spectator_perspective_id"] = perspective_id
+            snapshot["spectator_perspective_name"] = perspective_name
+            return {"ok": True, "status": "watching", "finished": False, "battle": snapshot}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Spectator watch failed: {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="Не удалось открыть матч для наблюдения.") from exc
 
 
 @app.get("/health")
