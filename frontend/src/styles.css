@@ -3195,3 +3195,35 @@ h1, h2, p { margin-top: 0; }
 .battle-attack-ghost {
   position: fixed !important;
 }
+
+
+/* Invulnerability: a soft green translucent sphere around the protected unit. */
+.battle-table-card.battle-invulnerable .battle-card-art { overflow: visible; }
+.battle-invulnerability-sphere {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  inset: -8% -10%;
+  border: 2px solid rgba(133, 245, 163, .78);
+  border-radius: 50% / 43%;
+  background: radial-gradient(ellipse at 50% 42%, rgba(124, 245, 157, .24) 0%, rgba(86, 220, 130, .12) 52%, rgba(56, 184, 104, .035) 78%, transparent 100%);
+  box-shadow: inset 0 0 13px rgba(145, 255, 176, .22), 0 0 14px rgba(80, 226, 130, .34);
+  animation: battle-invulnerability-pulse 2.2s ease-in-out infinite;
+}
+.battle-table-card .battle-card-badge { z-index: 5; }
+@keyframes battle-invulnerability-pulse {
+  0%, 100% { opacity: .76; transform: scale(.985); box-shadow: inset 0 0 10px rgba(145,255,176,.16), 0 0 10px rgba(80,226,130,.25); }
+  50% { opacity: 1; transform: scale(1.015); box-shadow: inset 0 0 16px rgba(145,255,176,.28), 0 0 19px rgba(80,226,130,.44); }
+}
+.battle-copy-target-side-label {
+  grid-column: 1 / -1;
+  padding: 3px 4px;
+  color: #d7bd85;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: .12em;
+  text-align: left;
+}
+@media (prefers-reduced-motion: reduce) {
+  .battle-invulnerability-sphere { animation: none; }
+}

@@ -23,8 +23,8 @@ type Card = {
   effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>;
 };
 
-type BattleCard = { id: number; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; burn_remaining?: number; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
-type PendingBattlePlay = { cardId: number; insertIndex: number; targetKind: 'ally' | 'enemy'; allyTargetUnitId?: string };
+type BattleCard = { id: number; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; burn_remaining?: number; invulnerable_active?: boolean; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
+type PendingBattlePlay = { cardId: number; insertIndex: number; targetKind: 'ally' | 'enemy' | 'copy'; allyTargetUnitId?: string; enemyTargetUnitId?: string; copyTargetUnitId?: string; copyTargetSide?: 'ally' | 'enemy' };
 type BattleInfo = {
   lobby_id: string;
   player: { name: string; photo_url: string; health: number };
@@ -150,6 +150,8 @@ const ABILITY_DICTIONARY = [
   { type: 'double_attack', name: 'Двойная атака', icon: '⚔', description: 'Позволяет этой карте атаковать дважды за один ход.', timing: 'Постоянный эффект: действует всё время, пока карта находится на поле боя.' },
   { type: 'speed', name: 'Скорость', icon: '💨', description: 'Карта может атаковать сразу после розыгрыша, не дожидаясь следующего хода.', timing: 'Постоянный эффект: отменяет ожидание одного хода после розыгрыша.' },
   { type: 'on_play_burn', name: 'Ожог', icon: '🔥', description: 'При розыгрыше выберите карту противника. В начале двух следующих ходов её владельца она получает по 1 урону.', timing: 'Срабатывает один раз при розыгрыше. Длительность Ожога — 2 хода цели.' },
+  { type: 'on_play_invulnerability', name: 'Неуязвимость', icon: '🟢', description: 'При розыгрыше карта получает защиту от любого урона до конца своего следующего хода.', timing: 'Активируется сразу при розыгрыше и действует весь текущий и следующий ваш ход.' },
+  { type: 'on_play_copy', name: 'Копирование', icon: '🪞', description: 'При розыгрыше выберите любую карту на поле боя. Эта карта станет её копией: получит её изображение, характеристики и способности.', timing: 'Срабатывает один раз при розыгрыше. On-play эффекты скопированной карты повторно не запускаются.' },
   { type: 'acrobat', name: 'Акробат', icon: '🤸', description: 'При каждом получении урона имеет 33% шанс полностью уклониться от него.', timing: 'Проверяется отдельно при каждом получении урона.' },
   { type: 'transformation', name: 'Трансформация', icon: '🔄', description: 'В начале каждого своего хода меняет местами атаку и текущее здоровье.', timing: 'Срабатывает в начале каждого вашего хода.' },
   { type: 'mercenary', name: 'Наёмник', icon: '🎯', description: 'Если эта карта уничтожает вражескую карту, получает +1 к атаке и +1 к здоровью.', timing: 'Срабатывает каждый раз, когда эта карта добивает другую карту.' },
@@ -175,6 +177,8 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       else if (type === 'on_play_extra_charge') badge = '▶ +1 ЗАРЯД В СЛЕДУЮЩИЙ ХОД';
       else if (type === 'grant_ally_shield') badge = '▶ ЩИТ СОЮЗНИКУ';
       else if (type === 'on_play_burn') badge = '▶ ОЖОГ';
+      else if (type === 'on_play_invulnerability') badge = '▶ НЕУЯЗВИМОСТЬ';
+      else if (type === 'on_play_copy') badge = '▶ КОПИРОВАНИЕ';
       else if (type === 'summon') badge = `▶ ПРИЗЫВ: ${String(effect.summon_card_title || (effect.card_id ? `#${effect.card_id}` : 'НЕ НАСТРОЕН')).toLocaleUpperCase('ru-RU')}`;
       const shortDescriptions: Record<string, string> = {
         defender: 'Противник может атаковать только карты с «Защитником», пока они есть на поле.',
@@ -187,6 +191,8 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         double_attack: 'Может атаковать дважды за ход.',
         speed: 'Может атаковать сразу после розыгрыша.',
         on_play_burn: 'Выберите карту противника: в начале двух следующих ходов она получит по 1 урону.',
+        on_play_invulnerability: 'Не получает никакого урона до конца своего следующего хода.',
+        on_play_copy: 'Выберите карту на поле: эта карта станет её копией.',
         acrobat: 'Имеет 33% шанс уклониться от каждого получаемого урона.',
         transformation: 'В начале вашего хода меняет местами атаку и здоровье.',
         mercenary: 'Уничтожив карту противника, получает +1 к атаке и здоровью.',
@@ -505,7 +511,7 @@ export default function App() {
     } finally { setTurnSubmitting(false); }
   };
 
-  const submitBattleCard = async (cardId: number, insertIndex: number, targetUnitId?: string, targetEnemyUnitId?: string) => {
+  const submitBattleCard = async (cardId: number, insertIndex: number, targetUnitId?: string, targetEnemyUnitId?: string, copyTargetUnitId?: string, copyTargetSide?: 'ally' | 'enemy') => {
     if (!battleInfo || !battleInfo.game_started || !battleInfo.is_my_turn || playingCard) return;
     const card = battleInfo.hand.find((item) => item.id === cardId);
     if (!card) return;
@@ -525,6 +531,7 @@ export default function App() {
         insert_index: insertIndex,
         ...(targetUnitId ? { target_unit_id: targetUnitId } : {}),
         ...(targetEnemyUnitId ? { target_enemy_unit_id: targetEnemyUnitId } : {}),
+        ...(copyTargetUnitId && copyTargetSide ? { copy_target_unit_id: copyTargetUnitId, copy_target_side: copyTargetSide } : {}),
       });
       if (body.battle) setBattleInfo(body.battle);
     } catch (error) {
@@ -541,38 +548,55 @@ export default function App() {
     if (!battleInfo || !battleInfo.game_started || !battleInfo.is_my_turn || playingCard) { setDraggingCardId(null); setDragPosition(null); return; }
     const card = battleInfo.hand.find((item) => item.id === cardId);
     if (!card || battleInfo.charges < card.value) { setDraggingCardId(null); setDragPosition(null); return; }
-    const needsAllyTarget = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'grant_ally_shield') || false;
-    const needsEnemyTarget = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'on_play_burn') || false;
+    const hasEffect = (type: string) => card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === type) || false;
+    const needsAllyTarget = hasEffect('grant_ally_shield');
+    const needsEnemyTarget = hasEffect('on_play_burn') && battleInfo.opponent_played_cards.length > 0;
+    const needsCopyTarget = hasEffect('on_play_copy');
+    if (needsCopyTarget && battleInfo.played_cards.length + battleInfo.opponent_played_cards.length === 0) {
+      setMatchError('Для копирования на поле должна находиться хотя бы одна другая карта.');
+      setDraggingCardId(null); setDragPosition(null);
+      return;
+    }
     setPreviewCard(null);
     setDraggingCardId(null);
     setDragPosition(null);
-    if (needsAllyTarget && !targetUnitId) {
-      setPendingPlay({ cardId, insertIndex, targetKind: 'ally' });
-      return;
-    }
-    if (needsEnemyTarget && battleInfo.opponent_played_cards.length > 0) {
-      setPendingPlay({ cardId, insertIndex, targetKind: 'enemy', allyTargetUnitId: targetUnitId });
+    const targetKind = needsAllyTarget && !targetUnitId ? 'ally' : needsEnemyTarget ? 'enemy' : needsCopyTarget ? 'copy' : null;
+    if (targetKind) {
+      setPendingPlay({ cardId, insertIndex, targetKind, allyTargetUnitId: targetUnitId });
       return;
     }
     await submitBattleCard(cardId, insertIndex, targetUnitId);
   };
 
-  const choosePendingTarget = (targetUnitId: string) => {
-    if (!pendingPlay) return;
+  const choosePendingTarget = (targetUnitId: string, copySide?: 'ally' | 'enemy') => {
+    if (!pendingPlay || !battleInfo) return;
     const pending = pendingPlay;
-    if (pending.targetKind === 'ally') {
-      const card = battleInfo?.hand.find((item) => item.id === pending.cardId);
-      const needsEnemyTarget = card?.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'on_play_burn') || false;
-      if (needsEnemyTarget && (battleInfo?.opponent_played_cards.length || 0) > 0) {
-        setPendingPlay({ ...pending, targetKind: 'enemy', allyTargetUnitId: targetUnitId });
-        return;
-      }
-      setPendingPlay(null);
-      void submitBattleCard(pending.cardId, pending.insertIndex, targetUnitId);
+    const picked = {
+      ...pending,
+      ...(pending.targetKind === 'ally' ? { allyTargetUnitId: targetUnitId } : {}),
+      ...(pending.targetKind === 'enemy' ? { enemyTargetUnitId: targetUnitId } : {}),
+      ...(pending.targetKind === 'copy' ? { copyTargetUnitId: targetUnitId, copyTargetSide: copySide } : {}),
+    };
+    const card = battleInfo.hand.find((item) => item.id === pending.cardId);
+    const hasEffect = (type: string) => card?.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === type) || false;
+    let nextTarget: PendingBattlePlay['targetKind'] | null = null;
+    if (hasEffect('grant_ally_shield') && !picked.allyTargetUnitId) nextTarget = 'ally';
+    else if (hasEffect('on_play_burn') && battleInfo.opponent_played_cards.length > 0 && !picked.enemyTargetUnitId) nextTarget = 'enemy';
+    else if (hasEffect('on_play_copy') && !picked.copyTargetUnitId) nextTarget = 'copy';
+
+    if (nextTarget) {
+      setPendingPlay({ ...picked, targetKind: nextTarget });
       return;
     }
     setPendingPlay(null);
-    void submitBattleCard(pending.cardId, pending.insertIndex, pending.allyTargetUnitId, targetUnitId);
+    void submitBattleCard(
+      pending.cardId,
+      pending.insertIndex,
+      picked.allyTargetUnitId,
+      picked.enemyTargetUnitId,
+      picked.copyTargetUnitId,
+      picked.copyTargetSide,
+    );
   };
 
   const submitAttack = async (target: { type: 'card' | 'hero'; id?: number; unitId?: string }) => {
@@ -1248,8 +1272,8 @@ export default function App() {
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
-                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть ${card.title}`}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
+                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть ${card.title}`}>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
               </div>
@@ -1261,8 +1285,8 @@ export default function App() {
                 <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.player.name) } as CSSProperties}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
-                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); const canAttack = Boolean(battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
+                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); const canAttack = Boolean(battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}
@@ -1347,10 +1371,10 @@ export default function App() {
             <span className="battle-burn-label">СЖИГАНИЕ КАРТЫ</span>
           </div>}
           {firstTurnNotice && <div role="status" style={{ position: 'absolute', top: '12%', left: '50%', transform: 'translateX(-50%)', zIndex: 30, padding: '10px 18px', borderRadius: 12, background: 'rgba(20, 24, 36, .94)', color: '#fff', fontWeight: 700, boxShadow: '0 6px 24px rgba(0,0,0,.35)', whiteSpace: 'nowrap' }}>{firstTurnNotice}</div>}
-          {pendingPlay && <div className="battle-ability-target-overlay" role="dialog" aria-modal="true" aria-label={pendingPlay.targetKind === 'ally' ? 'Выбор союзной карты для Щита' : 'Выбор карты противника для Ожога'}>
+          {pendingPlay && <div className="battle-ability-target-overlay" role="dialog" aria-modal="true" aria-label={pendingPlay.targetKind === 'ally' ? 'Выбор союзной карты для Щита' : pendingPlay.targetKind === 'enemy' ? 'Выбор карты противника для Ожога' : 'Выбор карты для копирования'}>
             <div className="battle-ability-target-panel">
-              <strong>{pendingPlay.targetKind === 'ally' ? 'КОМУ ДАТЬ ЩИТ?' : 'КОГО ПОДЖЕЧЬ?'}</strong>
-              <p>{pendingPlay.targetKind === 'ally' ? 'Выберите союзную карту, которая получит Щит.' : 'Выберите карту противника. Она будет получать 1 урон в начале двух следующих своих ходов.'}</p>
+              <strong>{pendingPlay.targetKind === 'ally' ? 'КОМУ ДАТЬ ЩИТ?' : pendingPlay.targetKind === 'enemy' ? 'КОГО ПОДЖЕЧЬ?' : 'КОГО СКОПИРОВАТЬ?'}</strong>
+              <p>{pendingPlay.targetKind === 'ally' ? 'Выберите союзную карту, которая получит Щит.' : pendingPlay.targetKind === 'enemy' ? 'Выберите карту противника. Она будет получать 1 урон в начале двух следующих своих ходов.' : 'Выберите любую карту на поле боя — разыгранная карта станет её копией.'}</p>
               <div className="battle-ability-target-grid">
                 {pendingPlay.targetKind === 'ally' ? <>
                   {(() => {
@@ -1364,10 +1388,21 @@ export default function App() {
                     {ally.image_url ? <img src={ally.image_url} alt="" /> : <span>✦</span>}
                     <b>{ally.title}</b><small>⚔{ally.attack} · ♥{ally.hp}</small>
                   </button>)}
-                </> : battleInfo.opponent_played_cards.map((enemy) => <button type="button" className={`battle-ability-target-card battle-ability-target-enemy${getRarityFrameClass(enemy.rarity)}`} key={enemy.unit_instance_id || `${enemy.id}-${enemy.title}`} onClick={() => choosePendingTarget(enemy.unit_instance_id || '')} disabled={!enemy.unit_instance_id}>
+                </> : pendingPlay.targetKind === 'enemy' ? battleInfo.opponent_played_cards.map((enemy) => <button type="button" className={`battle-ability-target-card battle-ability-target-enemy${getRarityFrameClass(enemy.rarity)}`} key={enemy.unit_instance_id || `${enemy.id}-${enemy.title}`} onClick={() => choosePendingTarget(enemy.unit_instance_id || '')} disabled={!enemy.unit_instance_id}>
                   {enemy.image_url ? <img src={enemy.image_url} alt="" /> : <span>✦</span>}
                   <b>{enemy.title}</b><small>⚔{enemy.attack} · ♥{enemy.hp}</small>
-                </button>)}
+                </button>) : <>
+                  {battleInfo.played_cards.length > 0 && <div className="battle-copy-target-side-label">ВАШИ КАРТЫ</div>}
+                  {battleInfo.played_cards.map((ally) => <button type="button" className={`battle-ability-target-card${getRarityFrameClass(ally.rarity)}`} key={`copy-ally-${ally.unit_instance_id || ally.id}`} onClick={() => choosePendingTarget(ally.unit_instance_id || '', 'ally')} disabled={!ally.unit_instance_id}>
+                    {ally.image_url ? <img src={ally.image_url} alt="" /> : <span>✦</span>}
+                    <b>{ally.title}</b><small>⚔{ally.attack} · ♥{ally.hp}</small>
+                  </button>)}
+                  {battleInfo.opponent_played_cards.length > 0 && <div className="battle-copy-target-side-label">КАРТЫ ПРОТИВНИКА</div>}
+                  {battleInfo.opponent_played_cards.map((enemy) => <button type="button" className={`battle-ability-target-card battle-ability-target-enemy${getRarityFrameClass(enemy.rarity)}`} key={`copy-enemy-${enemy.unit_instance_id || enemy.id}`} onClick={() => choosePendingTarget(enemy.unit_instance_id || '', 'enemy')} disabled={!enemy.unit_instance_id}>
+                    {enemy.image_url ? <img src={enemy.image_url} alt="" /> : <span>✦</span>}
+                    <b>{enemy.title}</b><small>⚔{enemy.attack} · ♥{enemy.hp}</small>
+                  </button>)}
+                </>}
               </div>
               <button type="button" className="battle-ability-target-cancel" onClick={() => setPendingPlay(null)}>ОТМЕНА</button>
             </div>
