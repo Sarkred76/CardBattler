@@ -1038,7 +1038,13 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             max_attacks = 2 if _unit_has_effect(unit, catalogue, "double_attack") else 1
             card["attacks_remaining"] = max(0, max_attacks - attack_count)
             has_speed = _unit_has_effect(unit, catalogue, "speed")
-            card["can_attack"] = (has_speed or int(unit.get("summoned_turn", 0)) < current_turn_count) and attack_count < max_attacks
+            # A unit with zero effective attack cannot attack. This includes base-0
+            # units and units reduced to zero by Fear after all aura modifiers.
+            card["can_attack"] = (
+                int(card.get("attack", 0) or 0) > 0
+                and (has_speed or int(unit.get("summoned_turn", 0)) < current_turn_count)
+                and attack_count < max_attacks
+            )
             result.append(card)
         return result
     own_played = serialize_units(own_units, own_units or [], opponent_units or [])
@@ -1817,6 +1823,8 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                 if not has_valid_defender_target:
                     raise HTTPException(status_code=409, detail="Пока на поле есть «Защитник», атаковать можно только карты с этой способностью.")
             attack_value = _effective_unit_attack(attacker, own, enemy, catalogue)
+            if attack_value <= 0:
+                raise HTTPException(status_code=409, detail="Карта с атакой 0 не может атаковать.")
             attacker_has_poison = _unit_has_effect(attacker, catalogue, "poison")
             attacker["attacked_turn"] = turn_no
             attacker["attack_count"] = previous_attack_count + 1
