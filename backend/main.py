@@ -967,15 +967,25 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         return serialized
 
     hand = []
+    # Hands store card template IDs, so duplicate copies of the same card can
+    # occur. Give each occurrence a stable per-card key for React reconciliation.
+    # Without this key, duplicate React keys can leave phantom cards or reuse the
+    # wrong image after a stolen card or a draw is appended to the hand.
+    hand_occurrences: dict[int, int] = {}
     for card_id in (own_hand or []):
-        card = catalogue.get(int(card_id))
+        numeric_card_id = int(card_id)
+        card = catalogue.get(numeric_card_id)
         if not card:
             continue
+        occurrence = hand_occurrences.get(numeric_card_id, 0)
+        hand_occurrences[numeric_card_id] = occurrence + 1
         media_type = str(card.get("media_type") or "photo").lower()
         endpoint = "media" if media_type in {"animation", "video"} else "thumbnail"
         hand.append({
-            "id": int(card_id), "title": card["title"], "rarity": card["rarity"],
-            "image_url": f"/api/cards/{card_id}/{endpoint}?init_data={auth_query}",
+            "id": numeric_card_id,
+            "hand_instance_key": f"{numeric_card_id}:{occurrence}",
+            "title": card["title"], "rarity": card["rarity"],
+            "image_url": f"/api/cards/{numeric_card_id}/{endpoint}?init_data={auth_query}",
             "value": card.get("value", 0), "attack": card.get("attack", 0), "hp": card.get("hp", 0),
             "effects": serialize_effects(card),
             "has_defender": _card_has_effect(card, "defender"),
@@ -1008,13 +1018,38 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
     opponent_turn_count = int((own_turn_count[1] if is_first else own_turn_count[0]) or 0)
     hero_selection = conn.execute("SELECT card_id FROM miniapp_player_heroes WHERE user_id=%s", (user_id,)).fetchone()
     uses_default_hero = not hero_selection or hero_selection[0] is None
-    hero_ability_used_turn = int((p1_hero_used_turn if is_first else p2_hero_used_turn) or -1)
+    hero_ability_used_turn_raw = p1_hero_used_turn if is_first else p2_hero_used_turn
+    hero_ability_used_turn = int(hero_ability_used_turn_raw if hero_ability_used_turn_raw is not None else -1)
     hero_ability_used_this_turn = hero_ability_used_turn == current_turn_count
     hero_ability_payload = {
         "id": "dc_pd_shot", "name": "Выстрел", "cost": 1,
         "enabled": bool(uses_default_hero),
         "used_this_turn": hero_ability_used_this_turn,
         "can_use": bool(uses_default_hero and turn_player_id == user_id and game_started_at is not None and int(own_charges or 0) >= 1 and not hero_ability_used_this_turn),
+    }
+
+    # The opponent's hero ability is public battlefield information. Expose only
+    # its availability state, never any private hand/deck data.
+    opponent_id = p2_id if is_first else p1_id
+    opponent_charges = p2_charges if is_first else p1_charges
+    opponent_hero_selection = conn.execute(
+        "SELECT card_id FROM miniapp_player_heroes WHERE user_id=%s", (opponent_id,)
+    ).fetchone()
+    opponent_uses_default_hero = not opponent_hero_selection or opponent_hero_selection[0] is None
+    opponent_hero_used_turn_raw = p2_hero_used_turn if is_first else p1_hero_used_turn
+    opponent_hero_used_turn = int(opponent_hero_used_turn_raw if opponent_hero_used_turn_raw is not None else -1)
+    opponent_hero_used_this_turn = opponent_hero_used_turn == opponent_turn_count
+    opponent_hero_ability_payload = {
+        "id": "dc_pd_shot", "name": "Выстрел", "cost": 1,
+        "enabled": bool(opponent_uses_default_hero),
+        "used_this_turn": opponent_hero_used_this_turn,
+        "can_use": bool(
+            opponent_uses_default_hero
+            and turn_player_id == opponent_id
+            and game_started_at is not None
+            and int(opponent_charges or 0) >= 1
+            and not opponent_hero_used_this_turn
+        ),
     }
     def serialize_units(units, allies, enemies):
         result = []
@@ -1118,7 +1153,13 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
     return {
         "lobby_id": lobby_id,
         "player": {"name": _display_player_name(profile), "photo_url": _hero_photo_url(conn, user_id, init_data, catalogue), "health": int(p1_hero_health if is_first else p2_hero_health), "hero_ability": hero_ability_payload},
-        "opponent": {"name": opponent_name, "photo_url": _hero_photo_url(conn, p2_id if is_first else p1_id, init_data, catalogue), "health": int(p2_hero_health if is_first else p1_hero_health), "hand_count": len(opponent_hand or [])},
+        "opponent": {
+            "name": opponent_name,
+            "photo_url": _hero_photo_url(conn, opponent_id, init_data, catalogue),
+            "health": int(p2_hero_health if is_first else p1_hero_health),
+            "hand_count": len(opponent_hand or []),
+            "hero_ability": opponent_hero_ability_payload,
+        },
         "hand": hand, "played_cards": own_played, "opponent_played_cards": opponent_played,
         "last_burned_card": last_burn_payload,
         "last_fatigue_damage": last_fatigue_payload,
