@@ -653,8 +653,8 @@ def _ensure_matchmaking_schema(conn) -> None:
         for column, definition in [
             ("player1_units", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
             ("player2_units", "JSONB NOT NULL DEFAULT '[]'::jsonb"),
-            ("player1_hero_health", "INTEGER NOT NULL DEFAULT 15"),
-            ("player2_hero_health", "INTEGER NOT NULL DEFAULT 15"),
+            ("player1_hero_health", "INTEGER NOT NULL DEFAULT 20"),
+            ("player2_hero_health", "INTEGER NOT NULL DEFAULT 20"),
             ("player1_fatigue", "INTEGER NOT NULL DEFAULT 0"),
             ("player2_fatigue", "INTEGER NOT NULL DEFAULT 0"),
             ("player1_next_charge_penalty", "INTEGER NOT NULL DEFAULT 0"),
@@ -716,7 +716,7 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
         "player1_turns=CASE WHEN %s=player1_id THEN 1 ELSE 0 END, "
         "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END, turn_started_at=NULL, "
         "player1_ready=FALSE, player2_ready=FALSE, game_started_at=NULL, player1_played='[]'::jsonb, player2_played='[]'::jsonb, "
-        "player1_last_burn=NULL, player2_last_burn=NULL, player1_units='[]'::jsonb, player2_units='[]'::jsonb, player1_hero_health=15, player2_hero_health=15, player1_fatigue=0, player2_fatigue=0, winner_id=NULL, last_attack=NULL, last_summon=NULL, last_ally_shield=NULL WHERE lobby_id=%s",
+        "player1_last_burn=NULL, player2_last_burn=NULL, player1_units='[]'::jsonb, player2_units='[]'::jsonb, player1_hero_health=20, player2_hero_health=20, player1_fatigue=0, player2_fatigue=0, winner_id=NULL, last_attack=NULL, last_summon=NULL, last_ally_shield=NULL WHERE lobby_id=%s",
         (first_player_id, first_player_id, json.dumps(decks[0]), json.dumps(decks[1]),
          json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id, lobby_id),
     )
@@ -877,10 +877,12 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             card["transform_event_id"] = unit.get("transform_event_id")
             card["shield_active"] = bool(unit.get("shield", False))
             card["shield_break_event_id"] = unit.get("shield_break_event_id")
+            card["burn_remaining"] = max(0, int(unit.get("burn_remaining", 0) or 0))
             attack_count = int(unit.get("attack_count", 0)) if int(unit.get("attacked_turn", -1)) == current_turn_count else 0
             max_attacks = 2 if _unit_has_effect(unit, catalogue, "double_attack") else 1
             card["attacks_remaining"] = max(0, max_attacks - attack_count)
-            card["can_attack"] = int(unit.get("summoned_turn", 0)) < current_turn_count and attack_count < max_attacks
+            has_speed = _unit_has_effect(unit, catalogue, "speed")
+            card["can_attack"] = (has_speed or int(unit.get("summoned_turn", 0)) < current_turn_count) and attack_count < max_attacks
             result.append(card)
         return result
     own_played = serialize_units(own_units)
@@ -892,6 +894,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         card["hp"] = int(unit.get("hp", card["hp"]))
         card["transform_event_id"] = unit.get("transform_event_id")
         card["shield_active"] = bool(unit.get("shield", False))
+        card["burn_remaining"] = max(0, int(unit.get("burn_remaining", 0) or 0))
     own_last_burn = p1_last_burn if is_first else p2_last_burn
     last_burn_payload = None
     if isinstance(own_last_burn, dict) and own_last_burn.get("card_id") is not None:
@@ -1038,8 +1041,9 @@ class MatchmakingRequest(BaseModel):
 class PlayCardRequest(BaseModel):
     init_data: str = Field(min_length=1, max_length=16_384)
     card_id: int = Field(ge=1)
-    insert_index: int = Field(ge=0, le=3)
+    insert_index: int = Field(ge=0, le=5)
     target_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
+    target_enemy_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class AttackRequest(BaseModel):
@@ -1301,6 +1305,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 raise HTTPException(status_code=409, detail="Недостаточно зарядов для розыгрыша карты.")
 
             ally_shield_effect = _card_effect(card, "grant_ally_shield")
+            burn_effect = _card_effect(card, "on_play_burn")
             summon_effect = _card_effect(card, "summon")
             summoned_card = None
             summoned_card_id = None
@@ -1319,13 +1324,28 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 raise HTTPException(status_code=409, detail=message)
 
             units = list((units1 if is_p1 else units2) or [])
+            enemy_units = list((units2 if is_p1 else units1) or [])
+            burn_target_unit = None
             if ally_shield_effect:
                 if not payload.target_unit_id:
                     raise HTTPException(status_code=409, detail="Выберите союзную карту, которой нужно дать щит.")
                 if payload.target_unit_id != "self" and not any(str(unit.get("unit_id")) == payload.target_unit_id for unit in units):
                     raise HTTPException(status_code=409, detail="Выбранная союзная карта больше не находится на поле.")
             elif payload.target_unit_id:
-                raise HTTPException(status_code=400, detail="Для этой карты выбор цели не требуется.")
+                raise HTTPException(status_code=400, detail="Для этой карты выбор союзной цели не требуется.")
+
+            if burn_effect:
+                if enemy_units and not payload.target_enemy_unit_id:
+                    raise HTTPException(status_code=409, detail="Выберите карту противника, на которую нужно наложить Ожог.")
+                if payload.target_enemy_unit_id:
+                    burn_target_unit = next(
+                        (unit for unit in enemy_units if str(unit.get("unit_id")) == payload.target_enemy_unit_id),
+                        None,
+                    )
+                    if not burn_target_unit:
+                        raise HTTPException(status_code=409, detail="Выбранная карта противника больше не находится на поле.")
+            elif payload.target_enemy_unit_id:
+                raise HTTPException(status_code=400, detail="Эта карта не может накладывать Ожог.")
 
             insert_index = min(payload.insert_index, len(played))
             hand.remove(payload.card_id)
@@ -1356,6 +1376,16 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                     "owner_id": user_id,
                     "target_unit_id": str(target_unit.get("unit_id")),
                 }
+
+            if burn_effect and burn_target_unit is not None:
+                try:
+                    burn_duration = max(1, min(10, int(burn_effect.get("duration", 2) or 2)))
+                    burn_damage = max(1, int(burn_effect.get("damage", 1) or 1))
+                except (TypeError, ValueError):
+                    burn_duration, burn_damage = 2, 1
+                burn_target_unit["burn_remaining"] = burn_duration
+                burn_target_unit["burn_damage"] = burn_damage
+                burn_target_unit["burn_source_unit_id"] = source_unit_id
 
             summon_event = None
             if summoned_card is not None and summoned_card_id is not None:
@@ -1425,13 +1455,13 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             winner_id = (p2 if is_p1 else p1) if (hp1 if is_p1 else hp2) <= 0 else None
             if is_p1:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET player1_hand=%s::jsonb, player1_deck=%s::jsonb, player1_played=%s::jsonb, player1_units=%s::jsonb, player1_charges=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player1_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
-                    (json.dumps(hand), json.dumps(deck), json.dumps(played), json.dumps(units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp1, fatigue1, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, winner_id, winner_id, winner_id, time.time(), lobby_id),
+                    "UPDATE miniapp_match_lobbies SET player1_hand=%s::jsonb, player1_deck=%s::jsonb, player1_played=%s::jsonb, player1_units=%s::jsonb, player2_units=%s::jsonb, player1_charges=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player1_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                    (json.dumps(hand), json.dumps(deck), json.dumps(played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp1, fatigue1, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, winner_id, winner_id, winner_id, time.time(), lobby_id),
                 )
             else:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET player2_hand=%s::jsonb, player2_deck=%s::jsonb, player2_played=%s::jsonb, player2_units=%s::jsonb, player2_charges=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player2_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
-                    (json.dumps(hand), json.dumps(deck), json.dumps(played), json.dumps(units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp2, fatigue2, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, winner_id, winner_id, winner_id, time.time(), lobby_id),
+                    "UPDATE miniapp_match_lobbies SET player2_hand=%s::jsonb, player2_deck=%s::jsonb, player2_played=%s::jsonb, player2_units=%s::jsonb, player1_units=%s::jsonb, player2_charges=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player2_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                    (json.dumps(hand), json.dumps(deck), json.dumps(played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp2, fatigue2, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, winner_id, winner_id, winner_id, time.time(), lobby_id),
                 )
             return {"ok": True, "winner_id": winner_id, "battle": _battle_payload(conn, user_id, payload.init_data, profile) if winner_id is None else None}
     except HTTPException:
@@ -1482,9 +1512,10 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
             )
             if not attacker or int(attacker.get("card_id", 0)) != payload.attacker_card_id:
                 raise HTTPException(status_code=409, detail="Атакующая карта не найдена.")
-            if int(attacker.get("summoned_turn", 0)) >= turn_no:
-                raise HTTPException(status_code=409, detail="Карта не может атаковать в ход, когда она была разыграна.")
             catalogue = {item["id"]: item for item in read_card_catalogue()}
+            has_speed = _unit_has_effect(attacker, catalogue, "speed")
+            if int(attacker.get("summoned_turn", 0)) >= turn_no and not has_speed:
+                raise HTTPException(status_code=409, detail="Карта не может атаковать в ход, когда она была разыграна.")
             has_double_attack = _unit_has_effect(attacker, catalogue, "double_attack")
             previous_attack_count = int(attacker.get("attack_count", 0)) if int(attacker.get("attacked_turn", -1)) == turn_no else 0
             max_attacks = 2 if has_double_attack else 1
@@ -1619,7 +1650,7 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             current_maximum = int(m1 if next_is_p1 else m2)
             pending_penalty = int(penalty1 if next_is_p1 else penalty2)
             pending_bonus = max(0, int(bonus1 if next_is_p1 else bonus2))
-            normal_maximum = min(5, current_maximum + 1)
+            normal_maximum = min(7, current_maximum + 1)
             # Discharge suppresses the maximum increase; the bonus changes only current charges.
             maximum = max(1, normal_maximum - pending_penalty)
             new_charges = maximum + pending_bonus
@@ -1633,7 +1664,32 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             next_units = list((units1 if next_is_p1 else units2) or [])
             turn_catalogue = {item["id"]: item for item in read_card_catalogue()}
             transform_event_id = time.time_ns()
+            surviving_units = []
             for unit in next_units:
+                burn_remaining = max(0, int(unit.get("burn_remaining", 0) or 0))
+                if burn_remaining > 0:
+                    burn_damage = max(1, int(unit.get("burn_damage", 1) or 1))
+                    if unit.get("shield"):
+                        # Burn consumes the first-damage shield, just like other damage.
+                        unit["shield"] = False
+                        unit["shield_break_event_id"] = int(time.time() * 1000)
+                    elif _unit_has_effect(unit, turn_catalogue, "acrobat") and random.random() < (1.0 / 3.0):
+                        # Acrobat can dodge each incoming damage instance, including Burn.
+                        pass
+                    else:
+                        unit["hp"] = int(unit.get("hp", 0)) - burn_damage
+                    burn_remaining -= 1
+                    if burn_remaining > 0:
+                        unit["burn_remaining"] = burn_remaining
+                    else:
+                        unit.pop("burn_remaining", None)
+                        unit.pop("burn_damage", None)
+                        unit.pop("burn_source_unit_id", None)
+
+                # A unit destroyed by Burn is removed before its other start-of-turn effects.
+                if int(unit.get("hp", 0)) <= 0:
+                    continue
+
                 if _unit_has_effect(unit, turn_catalogue, "transformation"):
                     # Swap the current attack and current health. Do not use max_hp:
                     # damage received during combat must affect the next transformation.
@@ -1653,6 +1709,12 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
                     current_health = max(0, int(unit.get("hp", maximum_health)))
                     if current_health < maximum_health:
                         unit["hp"] = min(maximum_health, current_health + 1)
+
+                if int(unit.get("hp", 0)) > 0:
+                    surviving_units.append(unit)
+
+            next_units = surviving_units
+            next_played = [int(unit.get("card_id", 0)) for unit in next_units if int(unit.get("card_id", 0)) > 0]
             burn_event = None
             if deck:
                 drawn = deck.pop(0)
@@ -1674,15 +1736,15 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             winner_id = (p2 if next_is_p1 else p1) if (hp1 if next_is_p1 else hp2) <= 0 else None
             if next_is_p1:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET turn_player_id=%s, player1_deck=%s::jsonb, player1_hand=%s::jsonb, player1_units=%s::jsonb, "
+                    "UPDATE miniapp_match_lobbies SET turn_player_id=%s, player1_deck=%s::jsonb, player1_hand=%s::jsonb, player1_played=%s::jsonb, player1_units=%s::jsonb, "
                     "player1_max_charges=%s, player1_charges=%s, player1_turns=%s, player1_next_charge_penalty=%s, player1_next_charge_bonus=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player1_fatigue=%s, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END, turn_started_at=%s WHERE lobby_id=%s",
-                    (next_player, json.dumps(deck), json.dumps(hand), json.dumps(next_units), maximum, new_charges, turns, penalty1, bonus1, json.dumps(burn_event) if burn_event else None, hp1, fatigue1, winner_id, winner_id, winner_id, time.time(), time.time(), lobby_id),
+                    (next_player, json.dumps(deck), json.dumps(hand), json.dumps(next_played), json.dumps(next_units), maximum, new_charges, turns, penalty1, bonus1, json.dumps(burn_event) if burn_event else None, hp1, fatigue1, winner_id, winner_id, winner_id, time.time(), time.time(), lobby_id),
                 )
             else:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET turn_player_id=%s, player2_deck=%s::jsonb, player2_hand=%s::jsonb, player2_units=%s::jsonb, "
+                    "UPDATE miniapp_match_lobbies SET turn_player_id=%s, player2_deck=%s::jsonb, player2_hand=%s::jsonb, player2_played=%s::jsonb, player2_units=%s::jsonb, "
                     "player2_max_charges=%s, player2_charges=%s, player2_turns=%s, player2_next_charge_penalty=%s, player2_next_charge_bonus=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player2_fatigue=%s, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END, turn_started_at=%s WHERE lobby_id=%s",
-                    (next_player, json.dumps(deck), json.dumps(hand), json.dumps(next_units), maximum, new_charges, turns, penalty2, bonus2, json.dumps(burn_event) if burn_event else None, hp2, fatigue2, winner_id, winner_id, winner_id, time.time(), time.time(), lobby_id),
+                    (next_player, json.dumps(deck), json.dumps(hand), json.dumps(next_played), json.dumps(next_units), maximum, new_charges, turns, penalty2, bonus2, json.dumps(burn_event) if burn_event else None, hp2, fatigue2, winner_id, winner_id, winner_id, time.time(), time.time(), lobby_id),
                 )
             return {"ok": True, "status": "finished" if winner_id else "matched", "winner_id": winner_id, "battle": _battle_payload(conn, user_id, payload.init_data, profile) if winner_id is None else None}
     except HTTPException:
