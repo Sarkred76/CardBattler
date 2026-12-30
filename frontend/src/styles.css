@@ -1673,7 +1673,6 @@ h1, h2, p { margin-top: 0; }
 .battle-hand-card .battle-card-attack { left:-9px; bottom:-7px; }
 .battle-hand-card .battle-card-hp { right:-9px; bottom:-7px; }
 .battle-table-card .battle-card-cost { display:none !important; }
-.battle-table-card .battle-card-abilities { display:none !important; }
 
 .card-modal { width:min( min(88vw, 430px), 460px); padding:22px 18px 18px; }
 .card-modal-artwork { width:min(100%, 350px); aspect-ratio:3 / 4.25; overflow:visible; border:2px solid rgba(215,184,117,.8); border-radius:12px; background:linear-gradient(145deg,#293246,#101722); }
@@ -3619,31 +3618,10 @@ h1, h2, p { margin-top: 0; }
   box-shadow: inset 0 0 0 1.5px rgba(119, 219, 255, .72), 0 0 9px rgba(79, 190, 255, .28);
 }
 
-/* Defender: a translucent shield-shaped outline around the whole battlefield card. */
-.battle-table-card.battle-card-defender { isolation: isolate; }
-.battle-defender-shield {
-  position: absolute;
-  z-index: 4;
-  inset: -7px -7px -6px;
-  display: block;
-  pointer-events: none;
-  filter: drop-shadow(0 0 5px rgba(104, 199, 255, .42));
-  clip-path: polygon(50% 0%, 96% 15%, 90% 62%, 50% 100%, 10% 62%, 4% 15%);
-  background: linear-gradient(145deg, rgba(152, 225, 255, .9), rgba(75, 157, 219, .52) 48%, rgba(166, 229, 255, .88));
-  opacity: .84;
-}
-.battle-defender-shield i {
-  position: absolute;
-  inset: 2px;
-  display: block;
-  clip-path: polygon(50% 0%, 96% 15%, 90% 62%, 50% 100%, 10% 62%, 4% 15%);
-  background: linear-gradient(150deg, rgba(8, 24, 42, .05), rgba(21, 70, 105, .13));
-}
 @media (prefers-reduced-motion: reduce) {
   .battle-own-unit.unit-can-attack .battle-card-art { animation: none !important; }
 }
 
-.battle-card-defender .battle-card-abilities { position: relative; z-index: 5; }
 
 
 /* Base hero ability description in the Hero selection section. */
@@ -3708,3 +3686,62 @@ h1, h2, p { margin-top: 0; }
   box-shadow: 0 0 8px rgba(83, 164, 218, .24), 0 3px 9px rgba(0,0,0,.26);
 }
 .battle-opponent-hero-ability.is-used { opacity: .58; }
+
+
+/* Persistent battlefield abilities are shown as small readable labels on both sides. */
+.battle-table-card .battle-card-abilities {
+  position: relative;
+  display: flex !important;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: flex-start;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 0;
+  max-height: 29px;
+  margin: 4px 0 0;
+  padding: 0 1px;
+  overflow: hidden;
+  color: #f0dfb8;
+  font-size: clamp(6px, .62vw, 8px);
+  line-height: 1;
+  text-align: center;
+  pointer-events: none;
+}
+.battle-table-card .battle-card-abilities:empty { display: none !important; }
+.battle-table-card .battle-card-abilities .battle-permanent-ability-label {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid rgba(218, 192, 137, .38);
+  border-radius: 4px;
+  background: rgba(8, 12, 20, .84);
+  color: #f2e8d4;
+  font-size: inherit;
+  font-weight: 800;
+  line-height: 1.05;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0,0,0,.35);
+}
+.battle-table-card .battle-card-abilities .battle-permanent-ability-label b {
+  flex: 0 0 auto;
+  color: #fff0c8;
+  font-size: 1.05em;
+}
+.battle-table-card .battle-card-abilities .type-defender { border-color: rgba(106, 190, 235, .62); color: #c9efff; }
+.battle-table-card .battle-card-abilities .type-poison,
+.battle-table-card .battle-card-abilities .type-venom { border-color: rgba(125, 190, 112, .58); color: #d3f0b8; }
+.battle-table-card .battle-card-abilities .type-fear { border-color: rgba(163, 128, 207, .58); color: #e2d2ff; }
+.battle-table-card .battle-card-abilities .type-inspiration { border-color: rgba(225, 190, 105, .62); color: #ffe6a5; }
+@media (max-width: 700px) {
+  .battle-table-card .battle-card-abilities { gap: 1px; max-height: 24px; margin-top: 3px; font-size: 5.5px; }
+  .battle-table-card .battle-card-abilities .battle-permanent-ability-label { padding: 1px 2px; border-radius: 3px; }
+}
