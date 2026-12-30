@@ -144,6 +144,23 @@ def verify_miniapp_user(init_data: str) -> tuple[str, dict[str, Any]]:
     return user_id, profile
 
 
+def _as_bool(value: Any) -> bool:
+    """Parse boolean flags stored in PostgreSQL JSONB or edited by the bot.
+
+    In particular, bool("false") is True in Python, so string values must be
+    interpreted explicitly rather than passed to bool().
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {
+            "true", "1", "yes", "on", "да", "вкл", "включено"
+        }
+    return False
+
+
 def read_card_catalogue() -> list[dict[str, Any]]:
     """Read the canonical card catalogue from the bot's cards table."""
     try:
@@ -203,7 +220,7 @@ def read_card_catalogue() -> list[dict[str, Any]]:
             "media_source": str(card.get("media_source") or "url"),
             "image_url": str(card.get("image_url") or ""),
             "has_file": bool(card.get("file_id")),
-            "is_hero": bool(card.get("hero", False)),
+            "is_hero": _as_bool(card.get("hero", False)),
             "hero_health": hero_health,
             # Extensible declarative effects. Unknown effect types are preserved for future handlers.
             "effects": card.get("effects", []) if isinstance(card.get("effects", []), list) else [],
@@ -870,7 +887,7 @@ def _hero_health_from_database(conn, user_id: str) -> int:
         "SELECT c.data FROM cards c JOIN miniapp_player_heroes h ON h.card_id=c.id WHERE h.user_id=%s",
         (str(user_id),),
     ).fetchone()
-    if not row or not isinstance(row[0], dict) or not bool(row[0].get("hero", False)):
+    if not row or not isinstance(row[0], dict) or not _as_bool(row[0].get("hero", False)):
         return 20
     try:
         return max(1, min(100, int(row[0].get("hero_health", 20) or 20)))
