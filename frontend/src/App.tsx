@@ -23,12 +23,12 @@ type Card = {
   effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>;
 };
 
-type BattleCard = { id: number; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; burn_remaining?: number; invulnerable_active?: boolean; rebirth_available?: boolean; rebirth_event_id?: number | null; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
+type BattleCard = { id: number; hand_instance_key?: string; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; burn_remaining?: number; invulnerable_active?: boolean; rebirth_available?: boolean; rebirth_event_id?: number | null; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
 type PendingBattlePlay = { cardId: number; insertIndex: number; targetKind: 'ally' | 'enemy' | 'copy'; allyTargetUnitId?: string; enemyTargetUnitId?: string; copyTargetUnitId?: string; copyTargetSide?: 'ally' | 'enemy' };
 type BattleInfo = {
   lobby_id: string;
   player: { name: string; photo_url: string; health: number; hero_ability?: { id: string; name: string; cost: number; enabled: boolean; used_this_turn: boolean; can_use: boolean } };
-  opponent: { name: string; photo_url: string; health: number; hand_count: number };
+  opponent: { name: string; photo_url: string; health: number; hand_count: number; hero_ability?: { id: string; name: string; cost: number; enabled: boolean; used_this_turn: boolean; can_use: boolean } };
   hand: BattleCard[];
   player_hand_count?: number;
   is_spectator?: boolean;
@@ -56,6 +56,10 @@ type BattleInfo = {
   last_hero_ability?: { event_id: number; source_player_id: string; target_type: 'card' | 'hero'; target_side: 'player' | 'opponent'; target_unit_id?: string | null; shield_broken?: boolean; dodged?: boolean; reborn?: boolean } | null;
   last_attack?: (BattleCard & { event_id: number; attacker_id: string; attacker_unit_id?: string; target_type: 'card' | 'hero'; target_card_id?: number | null; target_unit_id?: string | null; shield_break_unit_ids?: string[]; dodge_card_ids?: number[]; mercenary_card_ids?: number[]; dodge_unit_ids?: string[]; mercenary_unit_ids?: string[] }) | null;
 };
+function getHandInstanceKey(card: BattleCard, index: number): string {
+  return card.hand_instance_key || `${card.id}:${index}`;
+}
+
 type SpectatorMatch = {
   lobby_id: string;
   player1_name: string;
@@ -319,6 +323,7 @@ export default function App() {
   const [spectatorFinished, setSpectatorFinished] = useState(false);
   const [previewCard, setPreviewCard] = useState<BattleCard | null>(null);
   const [draggingCardId, setDraggingCardId] = useState<number | null>(null);
+  const [draggingHandKey, setDraggingHandKey] = useState<string | null>(null);
   const [dragPosition, setDragPosition] = useState<{ x: number; y: number } | null>(null);
   const [playingCard, setPlayingCard] = useState(false);
   const [pendingPlay, setPendingPlay] = useState<PendingBattlePlay | null>(null);
@@ -344,7 +349,7 @@ export default function App() {
   const [firstTurnNotice, setFirstTurnNotice] = useState('');
   const [turnSubmitting, setTurnSubmitting] = useState(false);
   const [turnSeconds, setTurnSeconds] = useState(60);
-  const [drawnCardIds, setDrawnCardIds] = useState<number[]>([]);
+  const [drawnHandKeys, setDrawnHandKeys] = useState<string[]>([]);
   const [burnedCard, setBurnedCard] = useState<BattleCard | null>(null);
   const [fatigueDamage, setFatigueDamage] = useState<{ damage: number; event_id: number } | null>(null);
   const [dischargeAnimation, setDischargeAnimation] = useState<{ event_id: number } | null>(null);
@@ -360,7 +365,7 @@ export default function App() {
   const allyShieldEventRef = useRef<number | null>(null);
   const heroEffectEventsRef = useRef<number[]>([]);
   const fatigueEventRef = useRef<number | null>(null);
-  const handPointerRef = useRef<{ pointerId: number; card: BattleCard; x: number; y: number; canPlay: boolean } | null>(null);
+  const handPointerRef = useRef<{ pointerId: number; card: BattleCard; handKey: string; x: number; y: number; canPlay: boolean } | null>(null);
   const fieldCardPointerRef = useRef<{ pointerId: number; card: BattleCard; x: number; y: number; canAttack: boolean; unitId?: string; pointerType: string } | null>(null);
   const heroAbilityPointerRef = useRef<{ pointerId: number } | null>(null);
   const heroAbilityEventRef = useRef<number | null>(null);
@@ -655,26 +660,26 @@ export default function App() {
     } finally {
       setPlayingCard(false);
       setPendingPlay(null);
-      setDraggingCardId(null);
+      setDraggingCardId(null); setDraggingHandKey(null);
       setDragPosition(null);
     }
   };
 
   const playCardOnBoard = async (cardId: number, insertIndex: number, targetUnitId?: string) => {
-    if (!battleInfo || !battleInfo.game_started || !battleInfo.is_my_turn || playingCard) { setDraggingCardId(null); setDragPosition(null); return; }
+    if (!battleInfo || !battleInfo.game_started || !battleInfo.is_my_turn || playingCard) { setDraggingCardId(null); setDraggingHandKey(null); setDragPosition(null); return; }
     const card = battleInfo.hand.find((item) => item.id === cardId);
-    if (!card || battleInfo.charges < card.value) { setDraggingCardId(null); setDragPosition(null); return; }
+    if (!card || battleInfo.charges < card.value) { setDraggingCardId(null); setDraggingHandKey(null); setDragPosition(null); return; }
     const hasEffect = (type: string) => card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === type) || false;
     const needsAllyTarget = hasEffect('grant_ally_shield');
     const needsEnemyTarget = hasEffect('on_play_burn') && battleInfo.opponent_played_cards.length > 0;
     const needsCopyTarget = hasEffect('on_play_copy');
     if (needsCopyTarget && battleInfo.played_cards.length + battleInfo.opponent_played_cards.length === 0) {
       setMatchError('Для копирования на поле должна находиться хотя бы одна другая карта.');
-      setDraggingCardId(null); setDragPosition(null);
+      setDraggingCardId(null); setDraggingHandKey(null); setDragPosition(null);
       return;
     }
     setPreviewCard(null);
-    setDraggingCardId(null);
+    setDraggingCardId(null); setDraggingHandKey(null);
     setDragPosition(null);
     const targetKind = needsAllyTarget && !targetUnitId ? 'ally' : needsEnemyTarget ? 'enemy' : needsCopyTarget ? 'copy' : null;
     if (targetKind) {
@@ -909,10 +914,10 @@ export default function App() {
     const handlePointerUp = (event: PointerEvent) => {
       if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = false;
       const lane = playerBattleLaneRef.current;
-      if (!lane) { setDraggingCardId(null); setDragPosition(null); return; }
+      if (!lane) { setDraggingCardId(null); setDraggingHandKey(null); setDragPosition(null); return; }
       const rect = lane.getBoundingClientRect();
       const inside = event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
-      if (!inside) { setDraggingCardId(null); setDragPosition(null); return; }
+      if (!inside) { setDraggingCardId(null); setDraggingHandKey(null); setDragPosition(null); return; }
       const playedElements = Array.from(lane.querySelectorAll('[data-played-card="true"]')) as HTMLElement[];
       const pointerPoint = toBattleLocalPointer(event.clientX, event.clientY);
       const centers = playedElements.map((element) => {
@@ -922,7 +927,7 @@ export default function App() {
       const insertIndex = centers.filter((center) => pointerPoint.x > center).length;
       void playCardOnBoard(draggingCardId, Math.min(5, insertIndex));
     };
-    const handlePointerCancel = (event: PointerEvent) => { if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = false; setDraggingCardId(null); setDragPosition(null); };
+    const handlePointerCancel = (event: PointerEvent) => { if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = false; setDraggingCardId(null); setDraggingHandKey(null); setDragPosition(null); };
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
     window.addEventListener('pointercancel', handlePointerCancel);
@@ -1116,11 +1121,13 @@ export default function App() {
         setDestroyedCards(destroyed);
         window.setTimeout(() => setDestroyedCards([]), 950);
       }
-      const previousIds = new Set(previous.hand.map((card) => card.id));
-      const added = battleInfo.hand.filter((card) => !previousIds.has(card.id)).map((card) => card.id);
-      if (added.length) {
-        setDrawnCardIds(added);
-        window.setTimeout(() => setDrawnCardIds([]), 1150);
+      const previousHandKeys = new Set(previous.hand.map((card, index) => getHandInstanceKey(card, index)));
+      const addedHandKeys = battleInfo.hand
+        .map((card, index) => getHandInstanceKey(card, index))
+        .filter((handKey) => !previousHandKeys.has(handKey));
+      if (addedHandKeys.length) {
+        setDrawnHandKeys(addedHandKeys);
+        window.setTimeout(() => setDrawnHandKeys([]), 1150);
       }
       const discharge = battleInfo.last_discharge;
       if (discharge?.event_id && discharge.event_id !== dischargeEventRef.current) {
@@ -1576,6 +1583,10 @@ export default function App() {
                 </button>
                 <div className="card-title" title="DC PD Officer">DC PD Officer</div>
                 <div className="card-rarity">Default</div>
+                <div className="hero-base-ability">
+                  <div className="hero-base-ability-heading"><span>🎯</span><b>ВЫСТРЕЛ</b><small>1 ⚡ · 1 раз за ход</small></div>
+                  <p>Наносит 1 урон любой выбранной цели противника, игнорируя «Защитника».</p>
+                </div>
                 <button className="hero-choose-button" type="button" disabled={heroSaving || selectedHeroId === null} onClick={() => void chooseHero(null)}>{selectedHeroId === null ? 'Выбран' : heroSaving ? 'Сохраняем…' : 'Выбрать героя'}</button>
               </article>
               {heroPageCards.map((card) => <article className="collection-card-item owned hero-card-item card-expandable" key={card.id}>
@@ -1605,6 +1616,7 @@ export default function App() {
           <div className="battle-board">
             <div className="battle-half opponent-half">
               <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${heroAbilityTarget?.type === 'hero' || (heroAbilityImpact?.target_type === 'hero' && heroAbilityImpact.target_side === 'opponent') ? ' hero-ability-target-active' : ''}${heroAbilityImpact?.target_type === 'hero' && heroAbilityImpact.target_side === 'opponent' ? ' battle-hero-ability-hit' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
+                {battleInfo.opponent.hero_ability?.enabled && <span className={`battle-opponent-hero-ability${battleInfo.opponent.hero_ability.can_use ? ' is-ready' : ''}${battleInfo.opponent.hero_ability.used_this_turn ? ' is-used' : ''}`} title="Способность героя противника: Выстрел — наносит 1 урон любой цели за 1 заряд, один раз за ход."><span>🎯</span><b>ВЫСТРЕЛ</b><small>1 ⚡</small></span>}
                 {opponentHeroEffect && <span key={opponentHeroEffect.event_id} className={`battle-hero-effect-fx ${opponentHeroEffect.effect === 'damage' ? 'hero-effect-damage' : 'hero-effect-heal'}`}>{opponentHeroEffect.effect === 'damage' ? `−${opponentHeroEffect.amount}` : `+${opponentHeroEffect.amount}`}</span>}
                 <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <img src={battleInfo.opponent.photo_url} alt="Аватар противника" draggable={false} /> : <span>♜</span>}</div>
                 <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.opponent.name) } as CSSProperties}>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
@@ -1660,7 +1672,7 @@ export default function App() {
                 <div className="battle-hand-label">{battleInfo.is_spectator ? 'РУКА ИГРОКА' : 'ВАША РУКА'} <span>{battleInfo.is_spectator ? (battleInfo.player_hand_count || 0) : battleInfo.hand.length} КАРТ</span></div>
                 <div className={`battle-hand-cards${battleInfo.is_spectator ? ' battle-spectator-hand' : ''}`}>
                   {battleInfo.is_spectator ? Array.from({ length: Math.min(5, battleInfo.player_hand_count || 0) }, (_, index) => <div className="battle-card-back spectator-card-back" key={index}><span>✦</span></div>) : battleInfo.hand.map((card, index) => <article
-                    className={`battle-hand-card${getRarityFrameClass(card.rarity)}${drawnCardIds.includes(card.id) ? ' battle-card-draw-in' : ''}${draggingCardId === card.id ? ' is-being-dragged' : ''}`} key={card.id}
+                    className={`battle-hand-card${getRarityFrameClass(card.rarity)}${drawnHandKeys.includes(getHandInstanceKey(card, index)) ? ' battle-card-draw-in' : ''}${draggingHandKey === getHandInstanceKey(card, index) ? ' is-being-dragged' : ''}`} key={getHandInstanceKey(card, index)}
                     style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(14px) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
                     onPointerEnter={(event) => { if (event.pointerType === 'mouse' && isDesktopClient && !suppressBattleHoverPreviewRef.current && draggingCardId === null && attackingUnitId === null) setPreviewCard(card); }}
                     onPointerLeave={(event) => { if (event.pointerType === 'mouse') setPreviewCard(null); }}
@@ -1669,12 +1681,12 @@ export default function App() {
                       const canPlay = battleInfo.game_started && battleInfo.is_my_turn && battleInfo.charges >= card.value && battleInfo.played_cards.length + (needsSummonSlot ? 2 : 1) <= 5 && !playingCard && !pendingPlay;
                       if (event.pointerType === 'mouse') {
                         if (isDesktopClient) { suppressBattleHoverPreviewRef.current = true; setPreviewCard(null); }
-                        if (canPlay) { event.preventDefault(); setPreviewCard(null); setDraggingCardId(card.id); setDragPosition(toBattleLocalPointer(event.clientX, event.clientY)); }
+                        if (canPlay) { event.preventDefault(); setPreviewCard(null); setDraggingCardId(card.id); setDraggingHandKey(getHandInstanceKey(card, index)); setDragPosition(toBattleLocalPointer(event.clientX, event.clientY)); }
                         return;
                       }
                       event.preventDefault();
                       if (handPressTimerRef.current !== null) window.clearTimeout(handPressTimerRef.current);
-                      handPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canPlay };
+                      handPointerRef.current = { pointerId: event.pointerId, card, handKey: getHandInstanceKey(card, index), x: event.clientX, y: event.clientY, canPlay };
                       handPressTimerRef.current = window.setTimeout(() => {
                         if (handPointerRef.current?.pointerId === event.pointerId) setPreviewCard(card);
                         handPressTimerRef.current = null;
@@ -1688,7 +1700,7 @@ export default function App() {
                         handPressTimerRef.current = null;
                         handPointerRef.current = null;
                         setPreviewCard(null);
-                        if (pending.canPlay) { setDraggingCardId(card.id); setDragPosition(toBattleLocalPointer(event.clientX, event.clientY)); }
+                        if (pending.canPlay) { setDraggingCardId(pending.card.id); setDraggingHandKey(pending.handKey); setDragPosition(toBattleLocalPointer(event.clientX, event.clientY)); }
                       }
                     }}
                     onPointerUp={(event) => {
@@ -1723,7 +1735,7 @@ export default function App() {
             </div>
           </div>
           {draggingCardId !== null && dragPosition && (() => {
-            const draggedCard = battleInfo.hand.find((item) => item.id === draggingCardId);
+            const draggedCard = battleInfo.hand.find((item, index) => getHandInstanceKey(item, index) === draggingHandKey) || battleInfo.hand.find((item) => item.id === draggingCardId);
             return draggedCard ? <div className={`battle-drag-ghost${getRarityFrameClass(draggedCard.rarity)}`} style={{ left: dragPosition.x, top: dragPosition.y }}>
               <div className="battle-card-art"><img src={draggedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{draggedCard.value}</span></div>
             </div> : null;
