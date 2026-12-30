@@ -3506,3 +3506,82 @@ h1, h2, p { margin-top: 0; }
 .spectator-pagination button:disabled { opacity:.35; cursor:default; }
 .spectator-pagination b { color:#f0dfbd; }
 @media (max-width:700px) { .spectator-match-grid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(3,minmax(0,1fr)); } }
+
+/* DC PD Officer hero ability: compact draggable shot frame above the player portrait. */
+.battle-hero-ability-button {
+  position:absolute !important;
+  left:clamp(7px,1vw,15px) !important;
+  right:auto !important;
+  bottom:calc(clamp(7px,1.4vh,13px) + clamp(124px,21vh,142px) + 7px) !important;
+  z-index:22 !important;
+  display:flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  gap:clamp(4px,.55vw,8px) !important;
+  width:clamp(106px,10.4vw,132px) !important;
+  min-width:0 !important;
+  height:clamp(27px,4.2vh,34px) !important;
+  min-height:0 !important;
+  padding:0 7px !important;
+  border:1px solid rgba(111,177,225,.62) !important;
+  border-radius:7px !important;
+  color:#e7f3ff !important;
+  background:linear-gradient(135deg,rgba(31,71,107,.97),rgba(17,34,55,.98)) !important;
+  box-shadow:0 4px 12px rgba(0,0,0,.35),inset 0 1px rgba(255,255,255,.12),0 0 8px rgba(76,158,219,.18) !important;
+  font-family:inherit !important;
+  font-weight:800 !important;
+  font-size:clamp(8px,.78vw,10px) !important;
+  line-height:1 !important;
+  letter-spacing:.07em !important;
+  white-space:nowrap !important;
+  cursor:grab !important;
+  touch-action:none !important;
+  user-select:none !important;
+  -webkit-user-select:none !important;
+}
+.battle-hero-ability-button .hero-ability-icon { font-size:clamp(12px,1.35vh,16px); line-height:1; }
+.battle-hero-ability-button .hero-ability-cost { color:#f4d98f; font-size:clamp(8px,.75vw,10px); font-weight:900; }
+.battle-hero-ability-button.is-ready { border-color:rgba(119,203,255,.9) !important; box-shadow:0 0 11px rgba(66,166,235,.28),inset 0 1px rgba(255,255,255,.16) !important; }
+.battle-hero-ability-button.is-used,
+.battle-hero-ability-button:disabled { opacity:.48 !important; filter:saturate(.55); cursor:not-allowed !important; }
+.battle-hero-ability-button.is-dragging { opacity:.35 !important; }
+.battle-hero-ability-drag-ghost {
+  position:absolute;
+  z-index:110;
+  display:grid;
+  place-items:center;
+  width:38px;
+  height:38px;
+  transform:translate(-50%,-50%);
+  border:2px solid rgba(125,202,250,.9);
+  border-radius:50%;
+  color:#e9f6ff;
+  background:rgba(31,83,125,.86);
+  box-shadow:0 0 18px rgba(83,180,244,.48),inset 0 0 10px rgba(200,237,255,.2);
+  font-size:20px;
+  line-height:1;
+  pointer-events:none;
+}
+.battle-hero-ability-drag-ghost.has-target { border-color:#8effb2; background:rgba(22,112,72,.9); box-shadow:0 0 20px rgba(89,255,157,.6); }
+.hero-ability-target-active {
+  outline:2px solid rgba(105,203,255,.9) !important;
+  outline-offset:3px;
+  box-shadow:0 0 16px rgba(76,177,244,.42),0 0 28px rgba(76,177,244,.18) !important;
+}
+.battle-hero-ability-hit { animation:battle-hero-ability-impact .72s ease-out both; }
+@keyframes battle-hero-ability-impact {
+  0% { filter:brightness(1); }
+  20% { filter:brightness(2.1) saturate(1.45); }
+  55% { filter:brightness(1.45); }
+  100% { filter:brightness(1); }
+}
+@media (max-height:430px) and (orientation:landscape) {
+  .battle-hero-ability-button {
+    bottom:calc(clamp(7px,1.4vh,13px) + clamp(118px,31vh,130px) + 6px) !important;
+    width:clamp(102px,10vw,124px) !important;
+    height:25px !important;
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  .battle-hero-ability-hit { animation:none !important; }
+}
