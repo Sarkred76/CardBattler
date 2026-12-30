@@ -3745,3 +3745,213 @@ h1, h2, p { margin-top: 0; }
   .battle-table-card .battle-card-abilities { gap: 1px; max-height: 24px; margin-top: 3px; font-size: 5.5px; }
   .battle-table-card .battle-card-abilities .battle-permanent-ability-label { padding: 1px 2px; border-radius: 3px; }
 }
+
+/* Hero-specific abilities for selected Limited heroes. */
+.hero-card-health {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px auto 2px;
+  padding: 3px 8px;
+  border: 1px solid rgba(224, 92, 102, .36);
+  border-radius: 999px;
+  color: #ff9a9f;
+  background: rgba(99, 29, 42, .24);
+  font-size: 9px;
+  font-weight: 850;
+  white-space: nowrap;
+}
+.hero-limited-ability {
+  margin-top: 4px;
+  padding: 5px 6px;
+  border-color: rgba(119, 170, 212, .38);
+  background: linear-gradient(135deg, rgba(24, 50, 75, .54), rgba(17, 26, 40, .72));
+}
+.hero-limited-ability .hero-base-ability-heading { gap: 4px; }
+.hero-limited-ability .hero-base-ability-heading > b { font-size: 7px; }
+.hero-limited-ability .hero-base-ability-heading > small { font-size: 6px; }
+.hero-limited-ability > p { font-size: 7px; line-height: 1.2; }
+
+/* Compact active/passive abilities are stacked directly above the player's hero frame. */
+.player-hero-ability-stack {
+  position: absolute;
+  left: clamp(7px, 1vw, 15px);
+  bottom: calc(clamp(7px, 1.4vh, 13px) + clamp(124px, 21vh, 142px) + 7px);
+  z-index: 23;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  max-width: min(185px, 30vw);
+  pointer-events: auto;
+}
+.player-hero-ability-stack .battle-hero-ability-button {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: clamp(116px, 11vw, 145px) !important;
+  height: clamp(25px, 3.8vh, 31px) !important;
+  min-height: 0 !important;
+  cursor: pointer !important;
+  touch-action: manipulation !important;
+}
+.battle-hero-ability-passive {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 23px;
+  padding: 3px 7px;
+  border: 1px solid rgba(142, 197, 149, .62);
+  border-radius: 6px;
+  color: #ddf5df;
+  background: linear-gradient(135deg, rgba(35, 83, 55, .95), rgba(18, 42, 30, .98));
+  box-shadow: 0 3px 9px rgba(0,0,0,.3), 0 0 8px rgba(89, 207, 123, .16);
+  font-size: 8px;
+  font-weight: 850;
+  line-height: 1;
+  white-space: nowrap;
+}
+.battle-hero-ability-passive > b { font-size: 12px; }
+.battle-hero-ability-passive > small { color: #a7d6ae; font-size: 6px; margin-left: 2px; }
+.battle-opponent-hero-abilities {
+  position: absolute;
+  top: -25px;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  max-width: min(185px, 36vw);
+  pointer-events: none;
+}
+.battle-opponent-hero-abilities .battle-opponent-hero-ability {
+  position: relative;
+  top: auto;
+  right: auto;
+  max-width: 100%;
+  min-height: 18px;
+  pointer-events: auto;
+}
+.battle-opponent-hero-ability.is-passive {
+  border-color: rgba(142, 197, 149, .58);
+  color: #d7f0dc;
+  background: linear-gradient(135deg, rgba(35, 77, 52, .94), rgba(18, 38, 28, .98));
+}
+.battle-health small { color: #b7c1cc; font-size: .72em; margin-left: 1px; }
+
+/* Bomb flight and impact for the hero Explosion ability. */
+.battle-hero-bomb-flight,
+.battle-hero-bomb-blast {
+  position: absolute;
+  inset: 0;
+  z-index: 42;
+  overflow: hidden;
+  pointer-events: none;
+}
+.battle-hero-bomb-flight span {
+  position: absolute;
+  display: block;
+  font-size: clamp(27px, 4.2vh, 43px);
+  filter: drop-shadow(0 5px 8px rgba(0,0,0,.72));
+  will-change: transform, opacity;
+}
+.battle-hero-bomb-flight.from-player span {
+  left: 13%;
+  bottom: 12%;
+  animation: hero-bomb-throw-up .82s cubic-bezier(.22,.72,.26,1) both;
+}
+.battle-hero-bomb-flight.from-opponent span {
+  right: 13%;
+  top: 12%;
+  animation: hero-bomb-throw-down .82s cubic-bezier(.22,.72,.26,1) both;
+}
+@keyframes hero-bomb-throw-up {
+  0% { transform: translate(0,0) rotate(0) scale(.55); opacity: 0; }
+  10% { opacity: 1; }
+  68% { transform: translate(32vw,-28vh) rotate(420deg) scale(1.05); opacity: 1; }
+  100% { transform: translate(37vw,-32vh) rotate(540deg) scale(.9); opacity: 0; }
+}
+@keyframes hero-bomb-throw-down {
+  0% { transform: translate(0,0) rotate(0) scale(.55); opacity: 0; }
+  10% { opacity: 1; }
+  68% { transform: translate(-32vw,28vh) rotate(-420deg) scale(1.05); opacity: 1; }
+  100% { transform: translate(-37vw,32vh) rotate(-540deg) scale(.9); opacity: 0; }
+}
+.battle-hero-bomb-blast {
+  z-index: 43;
+  overflow: visible;
+}
+.battle-hero-bomb-blast.at-opponent { left: auto; right: 17%; top: 25%; bottom: auto; width: 1px; height: 1px; }
+.battle-hero-bomb-blast.at-player { left: 43%; right: auto; top: auto; bottom: 22%; width: 1px; height: 1px; }
+.battle-hero-bomb-blast i {
+  position: absolute;
+  width: clamp(50px, 7vh, 76px);
+  height: clamp(50px, 7vh, 76px);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,244,187,.95) 0%, rgba(255,147,49,.7) 27%, rgba(255,77,31,.18) 58%, transparent 72%);
+  transform: translate(-50%,-50%) scale(.2);
+  animation: hero-bomb-blast-ring .65s ease-out both;
+}
+.battle-hero-bomb-blast b {
+  position: absolute;
+  transform: translate(-50%,-50%) scale(.25) rotate(-18deg);
+  font-size: clamp(35px, 6vh, 62px);
+  filter: drop-shadow(0 2px 6px rgba(0,0,0,.65));
+  animation: hero-bomb-blast-icon .72s cubic-bezier(.16,.76,.25,1) both;
+}
+@keyframes hero-bomb-blast-ring {
+  0% { opacity: 0; transform: translate(-50%,-50%) scale(.18); }
+  28% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%,-50%) scale(1.55); }
+}
+@keyframes hero-bomb-blast-icon {
+  0% { opacity: 0; transform: translate(-50%,-50%) scale(.22) rotate(-18deg); }
+  28% { opacity: 1; transform: translate(-50%,-50%) scale(1.2) rotate(8deg); }
+  65% { opacity: 1; transform: translate(-50%,-50%) scale(1) rotate(0); }
+  100% { opacity: 0; transform: translate(-50%,-50%) scale(1.35) rotate(14deg); }
+}
+
+/* Solar energy highlights every affected friendly unit; black lanterns show a hand rising on revival. */
+.battle-solar-boost { animation: solar-energy-card-pulse .95s ease-out both; }
+.battle-solar-boost .battle-card-art {
+  box-shadow: 0 0 0 1px rgba(255, 224, 116, .8), 0 0 18px rgba(255, 201, 72, .6), inset 0 0 14px rgba(255, 235, 160, .24);
+}
+@keyframes solar-energy-card-pulse {
+  0% { filter: brightness(1); }
+  25% { filter: brightness(1.7) saturate(1.45); }
+  60% { filter: brightness(1.22); }
+  100% { filter: brightness(1); }
+}
+.battle-black-lantern-hand {
+  position: absolute;
+  z-index: 18;
+  left: 50%;
+  bottom: -16%;
+  display: block;
+  color: #bdf0d0;
+  font-size: clamp(20px, 2.7vh, 29px);
+  line-height: 1;
+  pointer-events: none;
+  filter: drop-shadow(0 0 5px rgba(117, 255, 168, .78)) drop-shadow(0 2px 3px rgba(0,0,0,.85));
+  animation: black-lantern-hand-rise 1.25s cubic-bezier(.18,.72,.28,1) both;
+}
+@keyframes black-lantern-hand-rise {
+  0% { opacity: 0; transform: translate(-50%, 12px) scale(.45) rotate(-18deg); }
+  24% { opacity: 1; transform: translate(-50%, -4px) scale(1.12) rotate(8deg); }
+  55% { opacity: 1; transform: translate(-50%, -22px) scale(1) rotate(-3deg); }
+  100% { opacity: 0; transform: translate(-50%, -34px) scale(.92) rotate(0); }
+}
+@media (max-height: 430px) and (orientation: landscape) {
+  .player-hero-ability-stack { bottom: calc(clamp(7px, 1.4vh, 13px) + clamp(118px, 31vh, 130px) + 6px); }
+  .player-hero-ability-stack .battle-hero-ability-button { width: clamp(104px, 10vw, 128px) !important; height: 24px !important; }
+  .battle-hero-ability-passive { min-height: 20px; font-size: 7px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .battle-hero-bomb-flight span,
+  .battle-hero-bomb-blast i,
+  .battle-hero-bomb-blast b,
+  .battle-solar-boost,
+  .battle-black-lantern-hand { animation: none !important; }
+}
