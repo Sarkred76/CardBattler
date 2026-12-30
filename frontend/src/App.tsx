@@ -23,7 +23,7 @@ type Card = {
   effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>;
 };
 
-type BattleCard = { id: number; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; burn_remaining?: number; invulnerable_active?: boolean; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
+type BattleCard = { id: number; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; burn_remaining?: number; invulnerable_active?: boolean; rebirth_available?: boolean; rebirth_event_id?: number | null; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
 type PendingBattlePlay = { cardId: number; insertIndex: number; targetKind: 'ally' | 'enemy' | 'copy'; allyTargetUnitId?: string; enemyTargetUnitId?: string; copyTargetUnitId?: string; copyTargetSide?: 'ally' | 'enemy' };
 type BattleInfo = {
   lobby_id: string;
@@ -48,6 +48,7 @@ type BattleInfo = {
   last_discharge?: { event_id: number; target?: string } | null;
   last_summon?: { event_id: number; owner_id: string; source_unit_id: string; summoned_unit_id: string; card_id: number } | null;
   last_ally_shield?: { event_id: number; owner_id: string; target_unit_id: string } | null;
+  last_hero_effects?: Array<{ event_id: number; effect: 'damage' | 'heal'; amount: number; target: 'player' | 'opponent' }>;
   last_attack?: (BattleCard & { event_id: number; attacker_id: string; attacker_unit_id?: string; target_type: 'card' | 'hero'; target_card_id?: number | null; target_unit_id?: string | null; shield_break_unit_ids?: string[]; dodge_card_ids?: number[]; mercenary_card_ids?: number[]; dodge_unit_ids?: string[]; mercenary_unit_ids?: string[] }) | null;
 };
 type AuthResponse = { ok: boolean; player: Player };
@@ -152,6 +153,10 @@ const ABILITY_DICTIONARY = [
   { type: 'on_play_burn', name: 'Ожог', icon: '🔥', description: 'При розыгрыше выберите карту противника. В начале двух следующих ходов её владельца она получает по 1 урону.', timing: 'Срабатывает один раз при розыгрыше. Длительность Ожога — 2 хода цели.' },
   { type: 'on_play_invulnerability', name: 'Неуязвимость', icon: '🟢', description: 'При розыгрыше карта получает защиту от любого урона до конца своего следующего хода.', timing: 'Активируется сразу при розыгрыше и действует весь текущий и следующий ваш ход.' },
   { type: 'on_play_copy', name: 'Копирование', icon: '🪞', description: 'При розыгрыше выберите любую карту на поле боя. Эта карта станет её копией: получит её изображение, характеристики и способности.', timing: 'Срабатывает один раз при розыгрыше. On-play эффекты скопированной карты повторно не запускаются.' },
+  { type: 'rebirth', name: 'Возрождение', icon: '♻', description: 'После первого смертельного урона карта один раз возрождается с 1 здоровьем. После этого она может быть уничтожена обычным образом.', timing: 'Постоянный эффект с одним зарядом: доступен, пока карта не возродилась впервые.' },
+  { type: 'on_play_steal', name: 'Кража карты', icon: '▶', description: 'При розыгрыше случайная карта из руки противника переходит в вашу руку.', timing: 'Срабатывает один раз сразу после розыгрыша. Если рука противника пуста, эффект ничего не меняет.' },
+  { type: 'on_play_damage_hero', name: 'Урон герою', icon: '▶', description: 'При розыгрыше наносит 1 урон герою противника.', timing: 'Срабатывает один раз сразу после розыгрыша карты.' },
+  { type: 'on_play_heal_hero', name: 'Лечение героя', icon: '▶', description: 'При розыгрыше восстанавливает вашему герою 1 здоровье, не выше максимального значения.', timing: 'Срабатывает один раз сразу после розыгрыша карты.' },
   { type: 'acrobat', name: 'Акробат', icon: '🤸', description: 'При каждом получении урона имеет 33% шанс полностью уклониться от него.', timing: 'Проверяется отдельно при каждом получении урона.' },
   { type: 'transformation', name: 'Трансформация', icon: '🔄', description: 'В начале каждого своего хода меняет местами атаку и текущее здоровье.', timing: 'Срабатывает в начале каждого вашего хода.' },
   { type: 'mercenary', name: 'Наёмник', icon: '🎯', description: 'Если эта карта уничтожает вражескую карту, получает +1 к атаке и +1 к здоровью.', timing: 'Срабатывает каждый раз, когда эта карта добивает другую карту.' },
@@ -179,6 +184,9 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       else if (type === 'on_play_burn') badge = '▶ ОЖОГ';
       else if (type === 'on_play_invulnerability') badge = '▶ НЕУЯЗВИМОСТЬ';
       else if (type === 'on_play_copy') badge = '▶ КОПИРОВАНИЕ';
+      else if (type === 'on_play_steal') badge = '▶ КРАЖА КАРТЫ';
+      else if (type === 'on_play_damage_hero') badge = '▶ УРОН ГЕРОЮ';
+      else if (type === 'on_play_heal_hero') badge = '▶ ЛЕЧЕНИЕ ГЕРОЯ';
       else if (type === 'summon') badge = `▶ ПРИЗЫВ: ${String(effect.summon_card_title || (effect.card_id ? `#${effect.card_id}` : 'НЕ НАСТРОЕН')).toLocaleUpperCase('ru-RU')}`;
       const shortDescriptions: Record<string, string> = {
         defender: 'Противник может атаковать только карты с «Защитником», пока они есть на поле.',
@@ -193,6 +201,10 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         on_play_burn: 'Выберите карту противника: в начале двух следующих ходов она получит по 1 урону.',
         on_play_invulnerability: 'Не получает никакого урона до конца своего следующего хода.',
         on_play_copy: 'Выберите карту на поле: эта карта станет её копией.',
+        rebirth: 'После первого уничтожения один раз возрождается с 1 здоровьем.',
+        on_play_steal: 'Случайная карта из руки противника переходит в вашу руку.',
+        on_play_damage_hero: 'Наносит 1 урон герою противника.',
+        on_play_heal_hero: 'Восстанавливает вашему герою 1 здоровье, не выше максимума.',
         acrobat: 'Имеет 33% шанс уклониться от каждого получаемого урона.',
         transformation: 'В начале вашего хода меняет местами атаку и здоровье.',
         mercenary: 'Уничтожив карту противника, получает +1 к атаке и здоровью.',
@@ -294,6 +306,8 @@ export default function App() {
   const [burnedCard, setBurnedCard] = useState<BattleCard | null>(null);
   const [fatigueDamage, setFatigueDamage] = useState<{ damage: number; event_id: number } | null>(null);
   const [dischargeAnimation, setDischargeAnimation] = useState<{ event_id: number } | null>(null);
+  const [playerHeroEffect, setPlayerHeroEffect] = useState<{ event_id: number; effect: 'damage' | 'heal'; amount: number } | null>(null);
+  const [opponentHeroEffect, setOpponentHeroEffect] = useState<{ event_id: number; effect: 'damage' | 'heal'; amount: number } | null>(null);
   const [acrobatCards, setAcrobatCards] = useState<string[]>([]);
   const [mercenaryCards, setMercenaryCards] = useState<string[]>([]);
   const [transformedCards, setTransformedCards] = useState<string[]>([]);
@@ -302,9 +316,13 @@ export default function App() {
   const dischargeEventRef = useRef<number | null>(null);
   const summonEventRef = useRef<number | null>(null);
   const allyShieldEventRef = useRef<number | null>(null);
+  const heroEffectEventsRef = useRef<number[]>([]);
   const fatigueEventRef = useRef<number | null>(null);
   const handPointerRef = useRef<{ pointerId: number; card: BattleCard; x: number; y: number; canPlay: boolean } | null>(null);
   const fieldCardPointerRef = useRef<{ pointerId: number; card: BattleCard; x: number; y: number; canAttack: boolean; unitId?: string; pointerType: string } | null>(null);
+  // On desktop, inspection is hover-only. Suppress it from mouse-down until mouse-up
+  // so dragging an attacker over enemy cards never opens a modal over the target.
+  const suppressBattleHoverPreviewRef = useRef(false);
   const handPressTimerRef = useRef<number | null>(null);
   const burnedEventRef = useRef<number | null>(null);
   const [chargesPulsing, setChargesPulsing] = useState(false);
@@ -639,12 +657,16 @@ export default function App() {
       }
     };
     const handleFieldPointerUp = (event: PointerEvent) => {
+      // Release desktop hover suppression even if the pointer has already crossed
+      // the drag threshold and fieldCardPointerRef was cleared.
+      if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = false;
       const pending = fieldCardPointerRef.current;
       if (!pending || pending.pointerId !== event.pointerId) return;
       fieldCardPointerRef.current = null;
       if (pending.pointerType !== 'mouse') setPreviewCard(null);
     };
     const handleFieldPointerCancel = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = false;
       const pending = fieldCardPointerRef.current;
       if (!pending || pending.pointerId !== event.pointerId) return;
       fieldCardPointerRef.current = null;
@@ -710,6 +732,7 @@ export default function App() {
     if (draggingCardId === null) return;
     const handlePointerMove = (event: PointerEvent) => setDragPosition(toBattleLocalPointer(event.clientX, event.clientY));
     const handlePointerUp = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = false;
       const lane = playerBattleLaneRef.current;
       if (!lane) { setDraggingCardId(null); setDragPosition(null); return; }
       const rect = lane.getBoundingClientRect();
@@ -724,7 +747,7 @@ export default function App() {
       const insertIndex = centers.filter((center) => pointerPoint.x > center).length;
       void playCardOnBoard(draggingCardId, Math.min(5, insertIndex));
     };
-    const handlePointerCancel = () => { setDraggingCardId(null); setDragPosition(null); };
+    const handlePointerCancel = (event: PointerEvent) => { if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = false; setDraggingCardId(null); setDragPosition(null); };
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
     window.addEventListener('pointercancel', handlePointerCancel);
@@ -949,6 +972,22 @@ export default function App() {
     const timer = window.setTimeout(() => setGrantedShieldUnitIds((current) => current.filter((id) => id !== event.target_unit_id)), 1050);
     return () => window.clearTimeout(timer);
   }, [battleInfo?.last_ally_shield?.event_id, view]);
+
+  useEffect(() => {
+    if (view !== 'battle') return;
+    for (const event of battleInfo?.last_hero_effects || []) {
+      if (!event?.event_id || heroEffectEventsRef.current.includes(event.event_id)) continue;
+      heroEffectEventsRef.current = [...heroEffectEventsRef.current.slice(-49), event.event_id];
+      const animation = { event_id: event.event_id, effect: event.effect, amount: event.amount };
+      if (event.target === 'player') {
+        setPlayerHeroEffect(animation);
+        window.setTimeout(() => setPlayerHeroEffect((current) => current?.event_id === event.event_id ? null : current), 1150);
+      } else {
+        setOpponentHeroEffect(animation);
+        window.setTimeout(() => setOpponentHeroEffect((current) => current?.event_id === event.event_id ? null : current), 1150);
+      }
+    }
+  }, [battleInfo?.last_hero_effects, view]);
 
   useEffect(() => {
     if (view !== 'battle' || !battleInfo?.lobby_id || readyLobbyRef.current === battleInfo.lobby_id) return;
@@ -1264,6 +1303,7 @@ export default function App() {
           <div className="battle-board">
             <div className="battle-half opponent-half">
               <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
+                {opponentHeroEffect && <span key={opponentHeroEffect.event_id} className={`battle-hero-effect-fx ${opponentHeroEffect.effect === 'damage' ? 'hero-effect-damage' : 'hero-effect-heal'}`}>{opponentHeroEffect.effect === 'damage' ? `−${opponentHeroEffect.amount}` : `+${opponentHeroEffect.amount}`}</span>}
                 <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <img src={battleInfo.opponent.photo_url} alt="Аватар противника" draggable={false} /> : <span>♜</span>}</div>
                 <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.opponent.name) } as CSSProperties}>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong></span></div>
               </div>
@@ -1272,8 +1312,8 @@ export default function App() {
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
-                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть ${card.title}`}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
+                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse' && isDesktopClient && !suppressBattleHoverPreviewRef.current && !fieldCardPointerRef.current && attackingUnitId === null && draggingCardId === null) setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse' && isDesktopClient) { suppressBattleHoverPreviewRef.current = true; setPreviewCard(null); } else { setPreviewCard(card); } fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть ${card.title}`}>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
               </div>
@@ -1281,12 +1321,13 @@ export default function App() {
             <div className="battle-divider"><span>✦</span><i /></div>
             <div className="battle-half player-half">
               <div className={`battle-player-hero${battleInfo.player.health <= 0 ? ' hero-shattering' : ''}`} data-player-hero="true">
+                {playerHeroEffect && <span key={playerHeroEffect.event_id} className={`battle-hero-effect-fx ${playerHeroEffect.effect === 'damage' ? 'hero-effect-damage' : 'hero-effect-heal'}`}>{playerHeroEffect.effect === 'damage' ? `−${playerHeroEffect.amount}` : `+${playerHeroEffect.amount}`}</span>}
                 <div className="battle-avatar-wrap">{battleInfo.player.photo_url ? <img src={battleInfo.player.photo_url} alt="Ваша аватарка" draggable={false} /> : <span>♜</span>}</div>
                 <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.player.name) } as CSSProperties}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
-                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); const canAttack = Boolean(battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
+                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse' && isDesktopClient && !suppressBattleHoverPreviewRef.current && !fieldCardPointerRef.current && attackingUnitId === null && draggingCardId === null) setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse' && isDesktopClient) { suppressBattleHoverPreviewRef.current = true; setPreviewCard(null); } else { setPreviewCard(card); } const canAttack = Boolean(battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}
@@ -1297,12 +1338,13 @@ export default function App() {
                   {battleInfo.hand.map((card, index) => <article
                     className={`battle-hand-card${getRarityFrameClass(card.rarity)}${drawnCardIds.includes(card.id) ? ' battle-card-draw-in' : ''}${draggingCardId === card.id ? ' is-being-dragged' : ''}`} key={card.id}
                     style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(14px) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
-                    onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }}
+                    onPointerEnter={(event) => { if (event.pointerType === 'mouse' && isDesktopClient && !suppressBattleHoverPreviewRef.current && draggingCardId === null && attackingUnitId === null) setPreviewCard(card); }}
                     onPointerLeave={(event) => { if (event.pointerType === 'mouse') setPreviewCard(null); }}
                     onPointerDown={(event) => {
                       const needsSummonSlot = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'summon') || false;
                       const canPlay = battleInfo.game_started && battleInfo.is_my_turn && battleInfo.charges >= card.value && battleInfo.played_cards.length + (needsSummonSlot ? 2 : 1) <= 5 && !playingCard && !pendingPlay;
                       if (event.pointerType === 'mouse') {
+                        if (isDesktopClient) { suppressBattleHoverPreviewRef.current = true; setPreviewCard(null); }
                         if (canPlay) { event.preventDefault(); setPreviewCard(null); setDraggingCardId(card.id); setDragPosition(toBattleLocalPointer(event.clientX, event.clientY)); }
                         return;
                       }
