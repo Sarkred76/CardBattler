@@ -161,6 +161,32 @@ def _as_bool(value: Any) -> bool:
     return False
 
 
+def _card_uses_original_media(card: dict[str, Any]) -> bool:
+    """Use the original media endpoint for animations, video, GIF and animated URLs."""
+    media_type = str(card.get("media_type") or "photo").strip().lower()
+    image_url = str(card.get("image_url") or "").strip()
+    path = urlparse(image_url).path.lower()
+    return (
+        media_type in {"animation", "video", "gif"}
+        or path.endswith((".gif", ".mp4", ".webm", ".mov", ".m4v"))
+    )
+
+
+def _card_display_media_type(card: dict[str, Any]) -> str:
+    """Normalize the browser-facing media kind, preserving true GIFs as images."""
+    media_type = str(card.get("media_type") or "photo").strip().lower()
+    path = urlparse(str(card.get("image_url") or "").strip()).path.lower()
+    if path.endswith(".gif") or media_type == "gif":
+        return "gif"
+    if path.endswith((".mp4", ".webm", ".mov", ".m4v")) or media_type in {"animation", "video"}:
+        return "video"
+    return media_type
+
+
+def _card_media_endpoint(card: dict[str, Any]) -> str:
+    return "media" if _card_uses_original_media(card) else "thumbnail"
+
+
 def read_card_catalogue() -> list[dict[str, Any]]:
     """Read the canonical card catalogue from the bot's cards table."""
     try:
@@ -216,7 +242,7 @@ def read_card_catalogue() -> list[dict[str, Any]]:
             "id": card_id,
             "title": str(card.get("title") or f"Карточка #{card_id}"),
             "rarity": str(card.get("rarity") or "Unknown"),
-            "media_type": str(card.get("media_type") or "photo"),
+            "media_type": _card_display_media_type(card),
             "media_source": str(card.get("media_source") or "url"),
             "image_url": str(card.get("image_url") or ""),
             "has_file": bool(card.get("file_id")),
@@ -282,8 +308,8 @@ def get_collection(payload: CollectionRequest) -> dict[str, Any]:
         # show card artwork in the collection even when a card cannot be played.
         card["unavailable"] = not card.get("stats_available", False)
         auth_query = quote(payload.init_data, safe="")
-        if card["media_type"].lower() in {"animation", "video"}:
-            if card["media_source"] == "file_id" and card["has_file"]:
+        if _card_uses_original_media(card):
+            if card.get("image_url") or (card["media_source"] == "file_id" and card["has_file"]):
                 card["image_url"] = f"/api/cards/{card['id']}/media?init_data={auth_query}"
         elif card["image_url"] or (card["media_source"] == "file_id" and card["has_file"]):
             card["image_url"] = f"/api/cards/{card['id']}/thumbnail?init_data={auth_query}"
@@ -317,8 +343,10 @@ def get_hero_section(payload: CollectionRequest) -> dict[str, Any]:
             card["count"] = count
             card["unavailable"] = not bool(card.get("stats_available"))
             if card.get("media_source") == "file_id" and card.get("has_file"):
-                endpoint = "media" if card["media_type"].lower() in {"animation", "video"} else "thumbnail"
+                endpoint = _card_media_endpoint(card)
                 card["image_url"] = f"/api/cards/{card['id']}/{endpoint}?init_data={auth_query}"
+            elif _card_uses_original_media(card) and card.get("image_url"):
+                card["image_url"] = f"/api/cards/{card['id']}/media?init_data={auth_query}"
             elif not card.get("image_url"):
                 card["unavailable"] = True
             card.pop("has_file", None)
@@ -383,10 +411,12 @@ def get_default_hero_avatar() -> Response:
 
 @app.get("/api/cards/{card_id}/media")
 def get_card_media(card_id: int, init_data: str = Query(..., min_length=1, max_length=16_384)) -> Response:
-    """Proxy Telegram-hosted card media without exposing the bot token."""
+    """Proxy original GIF/image/video media from Telegram or a configured URL."""
     verify_miniapp_user(init_data)
     try:
         from psycopg import connect
+        import json
+        import mimetypes
 
         with connect(get_database_conninfo()) as conn:
             row = conn.execute(
@@ -396,36 +426,61 @@ def get_card_media(card_id: int, init_data: str = Query(..., min_length=1, max_l
         if not row or not isinstance(row[0], dict):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Карточка не найдена в таблице cards.")
         card = row[0]
-        file_id = card.get("file_id") if card.get("media_source") == "file_id" else None
-        if not file_id:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Медиафайл не найден.")
 
-        token = get_bot_token()
-        api_request = Request(
-            f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}",
-            headers={"User-Agent": "CardArenaMiniApp/1.0"},
-        )
-        with urlopen(api_request, timeout=15) as response:
-            import json
-            file_info = json.loads(response.read().decode("utf-8"))
-        if not file_info.get("ok") or not file_info.get("result", {}).get("file_path"):
-            raise RuntimeError("Telegram не вернул путь к медиафайлу")
-        file_path = file_info["result"]["file_path"]
-        media_request = Request(
-            f"https://api.telegram.org/file/bot{token}/{file_path}",
-            headers={"User-Agent": "CardArenaMiniApp/1.0"},
-        )
+        media_path = ""
+        if card.get("media_source") == "file_id" and card.get("file_id"):
+            token = get_bot_token()
+            api_request = Request(
+                f"https://api.telegram.org/bot{token}/getFile?file_id={quote(str(card['file_id']), safe='')}",
+                headers={"User-Agent": "CardArenaMiniApp/1.0"},
+            )
+            with urlopen(api_request, timeout=15) as response:
+                file_info = json.loads(response.read().decode("utf-8"))
+            if not file_info.get("ok") or not file_info.get("result", {}).get("file_path"):
+                raise RuntimeError("Telegram не вернул путь к медиафайлу")
+            media_path = str(file_info["result"]["file_path"])
+            media_request = Request(
+                f"https://api.telegram.org/file/bot{token}/{media_path}",
+                headers={"User-Agent": "CardArenaMiniApp/1.0"},
+            )
+        else:
+            source_url = str(card.get("image_url") or "").strip()
+            parsed = urlparse(source_url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise HTTPException(status_code=404, detail="У карточки нет исходного медиафайла.")
+            media_path = parsed.path
+            media_request = Request(source_url, headers={"User-Agent": "CardArenaMiniApp/1.0"})
+
         with urlopen(media_request, timeout=25) as response:
             content = response.read()
-            content_type = response.headers.get("Content-Type", "application/octet-stream")
-        return Response(content, media_type=content_type, headers={"Cache-Control": "private, max-age=300"})
+            content_type = str(response.headers.get("Content-Type", "")).split(";", 1)[0].strip().lower()
+
+        if not content_type or content_type == "application/octet-stream":
+            content_type = mimetypes.guess_type(media_path)[0] or ""
+        if not content_type:
+            if content.startswith((b"GIF87a", b"GIF89a")):
+                content_type = "image/gif"
+            elif len(content) >= 12 and content[4:8] == b"ftyp":
+                content_type = "video/mp4"
+            elif content.startswith(b"\x1aE\xdf\xa3"):
+                content_type = "video/webm"
+            else:
+                content_type = "application/octet-stream"
+
+        if not (content_type.startswith("image/") or content_type.startswith("video/")):
+            raise HTTPException(status_code=415, detail="Формат медиа карточки не поддерживается.")
+        return Response(
+            content,
+            media_type=content_type,
+            headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"},
+        )
     except HTTPException:
         raise
-    except Exception as exc:  # noqa: BLE001
-        print(f"Telegram media proxy failed for card {card_id}: {type(exc).__name__}: {exc}", flush=True)
+    except Exception as exc:
+        print(f"Telegram/external media proxy failed for card {card_id}: {type(exc).__name__}: {exc}", flush=True)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Не удалось загрузить изображение карточки из Telegram.",
+            detail="Не удалось загрузить медиафайл карточки.",
         ) from exc
 
 
@@ -752,20 +807,26 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
     )
 
 
-def _hero_photo_url(conn, user_id: str, init_data: str, catalogue: dict[int, dict[str, Any]]) -> str:
+def _hero_photo_details(
+    conn, user_id: str, init_data: str, catalogue: dict[int, dict[str, Any]]
+) -> tuple[str, str]:
     row = conn.execute("SELECT card_id FROM miniapp_player_heroes WHERE user_id=%s", (user_id,)).fetchone()
     if row and row[0] is not None:
         owned_row = conn.execute("SELECT data FROM users WHERE id=%s", (str(user_id),)).fetchone()
         owned_ids = (owned_row[0].get("cards", []) if owned_row and isinstance(owned_row[0], dict) else [])
         card_id = int(row[0])
         card = catalogue.get(card_id) if card_id in {int(value) for value in owned_ids if str(value).isdigit()} else None
-        if card and bool(card.get("is_hero", False)):
+        if card and _as_bool(card.get("is_hero", False)):
+            media_type = str(card.get("media_type") or "photo").lower()
+            auth_query = quote(init_data, safe="")
             if card.get("media_source") == "file_id" and card.get("has_file"):
-                endpoint = "media" if str(card.get("media_type") or "").lower() in {"animation", "video"} else "thumbnail"
-                return f"/api/cards/{int(card['id'])}/{endpoint}?init_data={quote(init_data, safe='')}"
+                endpoint = _card_media_endpoint(card)
+                return f"/api/cards/{int(card['id'])}/{endpoint}?init_data={auth_query}", media_type
+            if _card_uses_original_media(card) and card.get("image_url"):
+                return f"/api/cards/{int(card['id'])}/media?init_data={auth_query}", media_type
             if card.get("image_url"):
-                return str(card["image_url"])
-    return "/heroes/dc-pd-officer.png"
+                return str(card["image_url"]), media_type
+    return "/heroes/dc-pd-officer.png", "photo"
 
 
 HERO_ACTIVE_ABILITY_DEFINITIONS: dict[str, dict[str, Any]] = {
@@ -1130,12 +1191,13 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         occurrence = hand_occurrences.get(numeric_card_id, 0)
         hand_occurrences[numeric_card_id] = occurrence + 1
         media_type = str(card.get("media_type") or "photo").lower()
-        endpoint = "media" if media_type in {"animation", "video"} else "thumbnail"
+        endpoint = _card_media_endpoint(card)
         hand.append({
             "id": numeric_card_id,
             "hand_instance_key": f"{numeric_card_id}:{occurrence}",
             "title": card["title"], "rarity": card["rarity"],
             "image_url": f"/api/cards/{numeric_card_id}/{endpoint}?init_data={auth_query}",
+            "media_type": media_type,
             "value": card.get("value", 0), "attack": card.get("attack", 0), "hp": card.get("hp", 0),
             "effects": serialize_effects(card),
             "has_defender": _card_has_effect(card, "defender"),
@@ -1150,10 +1212,11 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             if not card:
                 continue
             media_type = str(card.get("media_type") or "photo").lower()
-            endpoint = "media" if media_type in {"animation", "video"} else "thumbnail"
+            endpoint = _card_media_endpoint(card)
             result.append({
                 "id": int(card_id), "title": card["title"], "rarity": card["rarity"],
                 "image_url": f"/api/cards/{card_id}/{endpoint}?init_data={auth_query}",
+                "media_type": media_type,
                 "value": card.get("value", 0), "attack": card.get("attack", 0), "hp": card.get("hp", 0),
                 "effects": serialize_effects(card),
                 "has_defender": _card_has_effect(card, "defender"),
@@ -1264,7 +1327,6 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
                 "mercenary_unit_ids": last_attack.get("mercenary_unit_ids", []),
                 "rebirth_unit_ids": last_attack.get("rebirth_unit_ids", []),
             }
-    hero_ability_payload = dict(hero_ability_payload)
     last_hero_ability_payload = None
     if isinstance(last_hero_ability, dict):
         last_hero_ability_payload = {
@@ -1295,12 +1357,15 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             "target": "player" if str(event.get("target_player_id")) == str(user_id) else "opponent",
         })
     first_name = p1_name if first_player_id == p1_id else p2_name
+    player_photo_url, player_photo_media_type = _hero_photo_details(conn, user_id, init_data, catalogue)
+    opponent_photo_url, opponent_photo_media_type = _hero_photo_details(conn, opponent_id, init_data, catalogue)
     return {
         "lobby_id": lobby_id,
-        "player": {"name": _display_player_name(profile), "photo_url": _hero_photo_url(conn, user_id, init_data, catalogue), "health": int(p1_hero_health if is_first else p2_hero_health), "max_health": player_hero_health_max, "hero_ability": player_default_ability, "hero_abilities": player_hero_abilities},
+        "player": {"name": _display_player_name(profile), "photo_url": player_photo_url, "photo_media_type": player_photo_media_type, "health": int(p1_hero_health if is_first else p2_hero_health), "max_health": player_hero_health_max, "hero_ability": player_default_ability, "hero_abilities": player_hero_abilities},
         "opponent": {
             "name": opponent_name,
-            "photo_url": _hero_photo_url(conn, opponent_id, init_data, catalogue),
+            "photo_url": opponent_photo_url,
+            "photo_media_type": opponent_photo_media_type,
             "health": int(p2_hero_health if is_first else p1_hero_health),
             "max_health": opponent_hero_health_max,
             "hand_count": len(opponent_hand or []),
