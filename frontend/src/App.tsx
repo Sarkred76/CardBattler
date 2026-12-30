@@ -1203,6 +1203,7 @@ export default function App() {
 
       {screen.status === 'ready' && view === 'battle' && battleInfo && (
         <section ref={battleScreenRef} className="battle-screen" style={{ position: 'relative' }} aria-label="Поле боя" onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
+          {isDesktopClient && <button type="button" className="battle-fullscreen-button battle-fullscreen-desktop-only" onClick={() => void toggleBattleFullscreen()}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>}
           <div className="battle-board">
             <div className="battle-half opponent-half">
               <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
@@ -1333,9 +1334,11 @@ export default function App() {
               <button type="button" className="battle-ability-target-cancel" onClick={() => setPendingPlay(null)}>ОТМЕНА</button>
             </div>
           </div>}
-          <div className="battle-turn-controls">
+          <div className="battle-test-finish-wrap">
             <button type="button" className="battle-test-finish-button" onClick={finishMatchTest}>Завершить тест</button>
-            <div className={`battle-turn-status${battleInfo.is_my_turn ? ' is-my-turn' : ''}`}>{!battleInfo.game_started ? 'ОЖИДАНИЕ СТАРТА' : battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</div>
+          </div>
+          <div className={`battle-turn-status${battleInfo.is_my_turn ? ' is-my-turn' : ''}`}>{!battleInfo.game_started ? 'ОЖИДАНИЕ СТАРТА' : battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</div>
+          <div className="battle-turn-controls">
             <button type="button" className="battle-end-turn-button" onClick={() => void endBattleTurn()} disabled={!battleInfo.game_started || !battleInfo.is_my_turn || turnSubmitting} aria-label={turnSubmitting ? 'Передача хода' : 'Закончить ход'} title={turnSubmitting ? 'Передача хода' : 'Закончить ход'}>
               <b className="battle-turn-timer" style={{ color: `hsl(${Math.max(0, turnSeconds >= 30 ? 55 + ((turnSeconds - 30) / 30) * 65 : ((turnSeconds - 10) / 20) * 55)}, 82%, 58%)` }}>{battleInfo.game_started ? `0:${String(turnSeconds).padStart(2, '0')}` : '—:—'}</b>
               <span className="battle-hourglass" aria-hidden="true">⌛</span>

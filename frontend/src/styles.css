@@ -2832,3 +2832,226 @@ h1, h2, p { margin-top: 0; }
   .battle-turn-controls { top:calc(50% - 79px) !important; }
   .battle-test-finish-button { min-height:23px; font-size:7px; }
 }
+
+/* === Battlefield final alignment: preserve the established turn controls === */
+.battle-fullscreen-desktop-only {
+  position:absolute !important;
+  top:clamp(7px,1.2vh,13px) !important;
+  right:clamp(7px,1vw,15px) !important;
+  z-index:70 !important;
+  display:inline-flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  min-height:clamp(28px,4.2vh,36px) !important;
+  padding:0 clamp(9px,1vw,14px) !important;
+  border:1px solid rgba(215,184,117,.5) !important;
+  border-radius:7px !important;
+  color:#f0dfbd !important;
+  background:rgba(20,25,35,.94) !important;
+  font:700 clamp(8px,.85vw,11px) inherit !important;
+  white-space:nowrap !important;
+  cursor:pointer !important;
+}
+@media (hover:none), (pointer:coarse), (max-width:700px) {
+  .battle-fullscreen-desktop-only { display:none !important; }
+}
+
+/* The debug/test finish action stays above the turn label, without moving the
+   existing hourglass or the "Your turn" frame. */
+.battle-test-finish-wrap {
+  position:absolute !important;
+  top:calc(50% - 72px) !important;
+  right:1.2% !important;
+  z-index:48 !important;
+  width:clamp(78px,8vw,104px) !important;
+  pointer-events:none !important;
+}
+.battle-test-finish-wrap .battle-test-finish-button {
+  display:inline-flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  width:100% !important;
+  min-height:24px !important;
+  margin:0 !important;
+  padding:4px 5px !important;
+  border:1px solid rgba(215,184,117,.48) !important;
+  border-radius:5px !important;
+  color:#f1dfbd !important;
+  background:rgba(18,23,33,.94) !important;
+  font-family:inherit !important;
+  font-size:clamp(7px,.78vw,9px) !important;
+  font-weight:700 !important;
+  line-height:1.1 !important;
+  white-space:nowrap !important;
+  pointer-events:auto !important;
+}
+.battle-turn-status {
+  position:absolute !important;
+  top:calc(50% - 34px) !important;
+  right:1.2% !important;
+  bottom:auto !important;
+  left:auto !important;
+  z-index:26 !important;
+  width:clamp(78px,8vw,104px) !important;
+  max-width:110px !important;
+  padding:4px 5px !important;
+  transform:none !important;
+  text-align:center !important;
+  white-space:nowrap !important;
+  pointer-events:none !important;
+}
+.battle-turn-controls {
+  position:absolute !important;
+  top:calc(50% + 8px) !important;
+  right:1.2% !important;
+  left:auto !important;
+  bottom:auto !important;
+  z-index:45 !important;
+  display:flex !important;
+  flex-direction:column !important;
+  align-items:center !important;
+  justify-content:flex-start !important;
+  width:66px !important;
+  min-width:0 !important;
+  max-width:66px !important;
+  gap:3px !important;
+  transform:none !important;
+  pointer-events:none !important;
+}
+.battle-turn-controls .battle-end-turn-button {
+  position:static !important;
+  display:flex !important;
+  width:48px !important;
+  min-width:48px !important;
+  min-height:43px !important;
+  margin:0 !important;
+  padding:2px !important;
+  flex-direction:column !important;
+  align-items:center !important;
+  justify-content:center !important;
+  gap:4px !important;
+  pointer-events:auto !important;
+}
+.battle-turn-controls .battle-turn-timer { font-size:10px !important; }
+.battle-turn-controls .battle-hourglass { font-size:18px !important; }
+
+/* Keep each dashed combat lane at its occupied-card height even when empty. */
+.battle-played-lane {
+  box-sizing:border-box !important;
+  width:min(66%,760px) !important;
+  min-width:min(66%,760px) !important;
+  height:clamp(184px,34vh,230px) !important;
+  min-height:clamp(184px,34vh,230px) !important;
+  max-height:clamp(184px,34vh,230px) !important;
+  align-items:center !important;
+  overflow:visible !important;
+  border-style:dashed !important;
+  border-color:rgba(215,184,117,.22) !important;
+}
+@media (max-width:700px) {
+  .battle-played-lane {
+    width:min(78%,620px) !important;
+    min-width:min(78%,620px) !important;
+    height:clamp(178px,46vh,198px) !important;
+    min-height:clamp(178px,46vh,198px) !important;
+    max-height:clamp(178px,46vh,198px) !important;
+  }
+  .battle-test-finish-wrap { top:calc(50% - 68px) !important; right:5px !important; width:78px !important; }
+  .battle-turn-status { top:calc(50% - 31px) !important; right:5px !important; width:78px !important; font-size:8px !important; }
+  .battle-turn-controls { top:calc(50% + 8px) !important; right:5px !important; width:50px !important; max-width:50px !important; }
+  .battle-turn-controls .battle-end-turn-button { width:45px !important; min-width:45px !important; min-height:43px !important; }
+}
+@media (max-height:430px) and (orientation:landscape) {
+  .battle-played-lane {
+    height:clamp(154px,48vh,188px) !important;
+    min-height:clamp(154px,48vh,188px) !important;
+    max-height:clamp(154px,48vh,188px) !important;
+  }
+}
+
+/* Both hero panels are 40% narrower, with portrait first and name/health below. */
+.battle-opponent-hero,
+.battle-player-hero {
+  left:clamp(7px,1vw,15px) !important;
+  right:auto !important;
+  width:clamp(114px,11vw,136px) !important;
+  min-width:0 !important;
+  max-width:clamp(114px,11vw,136px) !important;
+  height:clamp(124px,21vh,142px) !important;
+  min-height:0 !important;
+  box-sizing:border-box !important;
+  display:flex !important;
+  flex-direction:column !important;
+  align-items:center !important;
+  justify-content:flex-start !important;
+  gap:4px !important;
+  padding:5px 5px 6px !important;
+  border-radius:10px !important;
+  clip-path:none !important;
+  overflow:hidden !important;
+}
+.battle-opponent-hero { top:clamp(7px,1.4vh,13px) !important; bottom:auto !important; }
+.battle-player-hero { top:auto !important; bottom:clamp(7px,1.4vh,13px) !important; }
+.battle-opponent-hero .battle-avatar-wrap,
+.battle-player-hero .battle-avatar-wrap {
+  flex:0 0 clamp(52px,14vh,64px) !important;
+  width:clamp(52px,14vh,64px) !important;
+  height:clamp(52px,14vh,64px) !important;
+  margin:0 auto !important;
+}
+.battle-opponent-hero .battle-hero-meta,
+.battle-player-hero .battle-hero-meta {
+  display:flex !important;
+  flex:1 1 auto !important;
+  flex-direction:column !important;
+  align-items:center !important;
+  justify-content:flex-start !important;
+  width:100% !important;
+  min-width:0 !important;
+  max-width:100% !important;
+  gap:3px !important;
+  text-align:center !important;
+}
+.battle-opponent-hero .battle-hero-meta > b,
+.battle-player-hero .battle-hero-meta > b {
+  display:block !important;
+  width:100% !important;
+  max-width:100% !important;
+  max-height:1.2em !important;
+  overflow:hidden !important;
+  font-size:var(--battle-name-size,12px) !important;
+  line-height:1.05 !important;
+  text-align:center !important;
+  text-overflow:clip !important;
+  white-space:nowrap !important;
+  overflow-wrap:normal !important;
+  word-break:normal !important;
+}
+.battle-opponent-hero .battle-health,
+.battle-player-hero .battle-health {
+  display:inline-flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  min-height:22px !important;
+  margin:0 auto !important;
+  padding:2px 8px !important;
+  font-size:clamp(14px,1.7vh,18px) !important;
+}
+.battle-opponent-hero .battle-health strong,
+.battle-player-hero .battle-health strong {
+  font-size:clamp(14px,1.8vh,19px) !important;
+}
+@media (max-height:430px) and (orientation:landscape) {
+  .battle-opponent-hero,
+  .battle-player-hero {
+    width:clamp(114px,11vw,128px) !important;
+    max-width:clamp(114px,11vw,128px) !important;
+    height:clamp(118px,31vh,130px) !important;
+  }
+  .battle-opponent-hero .battle-avatar-wrap,
+  .battle-player-hero .battle-avatar-wrap {
+    flex-basis:50px !important;
+    width:50px !important;
+    height:50px !important;
+  }
+}
