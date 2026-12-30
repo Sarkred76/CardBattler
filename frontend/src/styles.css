@@ -3060,7 +3060,7 @@ h1, h2, p { margin-top: 0; }
 /* Rarity borders for cards in battle, hand, collection and detail views.
    Hero selection is intentionally not decorated. */
 .rarity-frame {
-  position: relative !important;
+  /* Do not override position: hand and drag ghosts rely on absolute/fixed positioning. */
   isolation: isolate;
   border-width: 1px !important;
   border-style: solid !important;
@@ -3156,4 +3156,42 @@ h1, h2, p { margin-top: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rarity-frame-legendary::after { animation: none; }
+}
+
+
+/* Regression fix: rarity decoration must preserve the layout positioning of each card. */
+.collection-card-item.rarity-frame {
+  position: relative;
+}
+
+/* Keep character names on one line so the add/remove controls stay visible. */
+.collection-list-item .card-title,
+.collection-card-item .card-title {
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  max-height: 1.18em !important;
+  height: 1.18em !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  white-space: nowrap !important;
+  text-overflow: ellipsis !important;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+  line-height: 1.18 !important;
+  -webkit-line-clamp: unset !important;
+  -webkit-box-orient: initial !important;
+}
+
+/* Preserve the hand fan and keep the floating card attached to the pointer. */
+.battle-hand-cards {
+  display: block !important;
+  position: relative !important;
+}
+.battle-hand-card {
+  position: absolute !important;
+}
+.battle-drag-ghost,
+.battle-attack-ghost {
+  position: fixed !important;
 }
