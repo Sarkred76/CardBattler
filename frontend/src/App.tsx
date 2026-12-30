@@ -30,6 +30,10 @@ type BattleInfo = {
   player: { name: string; photo_url: string; health: number };
   opponent: { name: string; photo_url: string; health: number; hand_count: number };
   hand: BattleCard[];
+  player_hand_count?: number;
+  is_spectator?: boolean;
+  spectator_perspective_id?: string;
+  spectator_perspective_name?: string;
   played_cards: BattleCard[];
   opponent_played_cards: BattleCard[];
   deck_remaining: number;
@@ -50,6 +54,18 @@ type BattleInfo = {
   last_ally_shield?: { event_id: number; owner_id: string; target_unit_id: string } | null;
   last_hero_effects?: Array<{ event_id: number; effect: 'damage' | 'heal'; amount: number; target: 'player' | 'opponent' }>;
   last_attack?: (BattleCard & { event_id: number; attacker_id: string; attacker_unit_id?: string; target_type: 'card' | 'hero'; target_card_id?: number | null; target_unit_id?: string | null; shield_break_unit_ids?: string[]; dodge_card_ids?: number[]; mercenary_card_ids?: number[]; dodge_unit_ids?: string[]; mercenary_unit_ids?: string[] }) | null;
+};
+type SpectatorMatch = {
+  lobby_id: string;
+  player1_name: string;
+  player2_name: string;
+  player1_photo_url: string;
+  player2_photo_url: string;
+  turn_player_name: string;
+  started_at: number;
+  turn_started_at: number;
+  player1_units_count: number;
+  player2_units_count: number;
 };
 type AuthResponse = { ok: boolean; player: Player };
 type ScreenState =
@@ -263,7 +279,7 @@ function preloadBattleImages(urls: string[]) {
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>({ status: 'loading' });
   const [initData, setInitData] = useState('');
-  const [view, setView] = useState<'home' | 'collection' | 'hero' | 'dictionary' | 'battle'>('home');
+  const [view, setView] = useState<'home' | 'collection' | 'hero' | 'dictionary' | 'battle' | 'spectator-list'>('home');
   const [cards, setCards] = useState<Card[]>([]);
   const [heroCards, setHeroCards] = useState<Card[]>([]);
   const [selectedHeroId, setSelectedHeroId] = useState<number | null>(null);
@@ -294,6 +310,11 @@ export default function App() {
   const [searchSeconds, setSearchSeconds] = useState(0);
   const [matchError, setMatchError] = useState('');
   const [battleInfo, setBattleInfo] = useState<BattleInfo | null>(null);
+  const [spectatorMatches, setSpectatorMatches] = useState<SpectatorMatch[]>([]);
+  const [spectatorPage, setSpectatorPage] = useState(0);
+  const [spectatorLoading, setSpectatorLoading] = useState(false);
+  const [spectatorError, setSpectatorError] = useState('');
+  const [spectatorFinished, setSpectatorFinished] = useState(false);
   const [previewCard, setPreviewCard] = useState<BattleCard | null>(null);
   const [draggingCardId, setDraggingCardId] = useState<number | null>(null);
   const [dragPosition, setDragPosition] = useState<{ x: number; y: number } | null>(null);
@@ -338,6 +359,7 @@ export default function App() {
   // so dragging an attacker over enemy cards never opens a modal over the target.
   const suppressBattleHoverPreviewRef = useRef(false);
   const handPressTimerRef = useRef<number | null>(null);
+  const fieldPressTimerRef = useRef<number | null>(null);
   const burnedEventRef = useRef<number | null>(null);
   const [chargesPulsing, setChargesPulsing] = useState(false);
   const previousBattleRef = useRef<BattleInfo | null>(null);
@@ -349,6 +371,11 @@ export default function App() {
   const readyLobbyRef = useRef('');
   const searchStartedAt = useRef<number | null>(null);
   const matchPollRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (handPressTimerRef.current !== null) window.clearTimeout(handPressTimerRef.current);
+    if (fieldPressTimerRef.current !== null) window.clearTimeout(fieldPressTimerRef.current);
+  }, []);
 
   useEffect(() => {
     const telegram = window.Telegram?.WebApp;
@@ -453,7 +480,7 @@ export default function App() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ init_data: initData, ...extra }),
     });
-    const body = await response.json() as { detail?: string | { message?: string; missing_cards?: string[] }; status?: string; opponent_name?: string; online_count?: number; winner_id?: string | null; battle?: BattleInfo };
+    const body = await response.json() as { detail?: string | { message?: string; missing_cards?: string[] }; status?: string; opponent_name?: string; online_count?: number; winner_id?: string | null; battle?: BattleInfo; matches?: SpectatorMatch[]; finished?: boolean };
     if (!response.ok) {
       const detail = body.detail;
       const error = new Error(typeof detail === 'string' ? detail : detail?.message || 'Ошибка запроса к серверу.') as Error & { missingCards?: string[] };
@@ -461,6 +488,54 @@ export default function App() {
       throw error;
     }
     return body;
+  };
+
+  const refreshSpectatorMatches = async () => {
+    setSpectatorLoading(true);
+    setSpectatorError('');
+    try {
+      const body = await postMatchmaking('/api/spectator/active');
+      const nextMatches = Array.isArray(body.matches) ? body.matches : [];
+      setSpectatorMatches(nextMatches);
+      setSpectatorPage((current) => Math.min(current, Math.max(0, Math.ceil(nextMatches.length / 6) - 1)));
+    } catch (error) {
+      setSpectatorError(error instanceof Error ? error.message : 'Не удалось загрузить матчи.');
+    } finally {
+      setSpectatorLoading(false);
+    }
+  };
+
+  const openSpectatorList = async () => {
+    setView('spectator-list');
+    await refreshSpectatorMatches();
+  };
+
+  const watchSpectatorMatch = async (lobbyId: string) => {
+    setSpectatorError('');
+    setSpectatorFinished(false);
+    try {
+      const body = await postMatchmaking('/api/spectator/watch', { lobby_id: lobbyId });
+      if (body.finished || !body.battle) throw new Error('Этот матч уже завершился. Обновите список матчей.');
+      previousBattleRef.current = null;
+      lastAttackEventRef.current = null;
+      combatEffectEventRef.current = null;
+      setGameResult(null);
+      setBattleInfo(body.battle);
+      setView('battle');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Не удалось подключиться к матчу.';
+      await refreshSpectatorMatches();
+      setSpectatorError(message);
+    }
+  };
+
+  const leaveSpectator = () => {
+    setBattleInfo(null);
+    setSpectatorFinished(false);
+    setPreviewCard(null);
+    previousBattleRef.current = null;
+    setView('spectator-list');
+    void refreshSpectatorMatches();
   };
 
   const deckCountFor = (cardId: number) => deckIds.filter((id) => id === cardId).length;
@@ -532,7 +607,7 @@ export default function App() {
   };
 
   const endBattleTurn = async (timedOut = false) => {
-    if (!battleInfo || (!battleInfo.is_my_turn && !timedOut) || turnSubmitting) return;
+    if (!battleInfo || battleInfo.is_spectator || (!battleInfo.is_my_turn && !timedOut) || turnSubmitting) return;
     setTurnSubmitting(true);
     try {
       const body = await postMatchmaking('/api/matchmaking/end-turn');
@@ -544,7 +619,7 @@ export default function App() {
   };
 
   const submitBattleCard = async (cardId: number, insertIndex: number, targetUnitId?: string, targetEnemyUnitId?: string, copyTargetUnitId?: string, copyTargetSide?: 'ally' | 'enemy') => {
-    if (!battleInfo || !battleInfo.game_started || !battleInfo.is_my_turn || playingCard) return;
+    if (!battleInfo || battleInfo.is_spectator || !battleInfo.game_started || !battleInfo.is_my_turn || playingCard) return;
     const card = battleInfo.hand.find((item) => item.id === cardId);
     if (!card) return;
     const hasSummon = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'summon') || false;
@@ -632,7 +707,7 @@ export default function App() {
   };
 
   const submitAttack = async (target: { type: 'card' | 'hero'; id?: number; unitId?: string }) => {
-    if (!battleInfo || attackingUnitId === null || attackAnimating) return;
+    if (!battleInfo || battleInfo.is_spectator || attackingUnitId === null || attackAnimating) return;
     const attackerCard = battleInfo.played_cards.find((item) => item.unit_instance_id === attackingUnitId);
     if (!attackerCard) return;
     setAttackAnimating(true);
@@ -663,6 +738,8 @@ export default function App() {
       const pending = fieldCardPointerRef.current;
       if (!pending || pending.pointerId !== event.pointerId) return;
       if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) <= 12) return;
+      if (fieldPressTimerRef.current !== null) window.clearTimeout(fieldPressTimerRef.current);
+      fieldPressTimerRef.current = null;
       fieldCardPointerRef.current = null;
       setPreviewCard(null);
       if (pending.canAttack && pending.unitId) {
@@ -675,6 +752,8 @@ export default function App() {
       // the drag threshold and fieldCardPointerRef was cleared.
       if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = false;
       const pending = fieldCardPointerRef.current;
+      if (fieldPressTimerRef.current !== null) window.clearTimeout(fieldPressTimerRef.current);
+      fieldPressTimerRef.current = null;
       if (!pending || pending.pointerId !== event.pointerId) return;
       fieldCardPointerRef.current = null;
       if (pending.pointerType !== 'mouse') setPreviewCard(null);
@@ -682,6 +761,8 @@ export default function App() {
     const handleFieldPointerCancel = (event: PointerEvent) => {
       if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = false;
       const pending = fieldCardPointerRef.current;
+      if (fieldPressTimerRef.current !== null) window.clearTimeout(fieldPressTimerRef.current);
+      fieldPressTimerRef.current = null;
       if (!pending || pending.pointerId !== event.pointerId) return;
       fieldCardPointerRef.current = null;
       setPreviewCard(null);
@@ -869,27 +950,34 @@ export default function App() {
     if (!attack?.event_id || !battleInfo || view !== 'battle') return;
     if (lastAttackEventRef.current === attack.event_id) return;
     lastAttackEventRef.current = attack.event_id;
-    // The attacker already sees the locally-triggered strike. Only replay the
-    // synchronized event on the defender's screen.
-    if (attack.attacker_id === screenPlayerIdRef.current) return;
+    // Player clients replay only the opponent's strike. Spectators replay both
+    // directions and choose the source/target side from the current viewpoint.
+    const spectatorAttackerIsPlayerSide = Boolean(
+      battleInfo.is_spectator && attack.attacker_id === battleInfo.spectator_perspective_id
+    );
+    if (!battleInfo.is_spectator && attack.attacker_id === screenPlayerIdRef.current) return;
 
-    const source = attack.attacker_unit_id
-      ? document.querySelector(`[data-opponent-unit-card="${attack.attacker_unit_id}"]`) as HTMLElement | null
-      : document.querySelector(`[data-opponent-card="${attack.id}"]`) as HTMLElement | null;
+    const source = spectatorAttackerIsPlayerSide
+      ? (attack.attacker_unit_id
+        ? document.querySelector(`[data-attacker-unit-id="${attack.attacker_unit_id}"]`) as HTMLElement | null
+        : document.querySelector(`[data-attacker-card-id="${attack.id}"]`) as HTMLElement | null)
+      : (attack.attacker_unit_id
+        ? document.querySelector(`[data-opponent-unit-card="${attack.attacker_unit_id}"]`) as HTMLElement | null
+        : document.querySelector(`[data-opponent-card="${attack.id}"]`) as HTMLElement | null);
     const targetSelector = attack.target_type === 'hero'
-      ? '[data-player-hero]'
+      ? (spectatorAttackerIsPlayerSide ? '[data-opponent-hero]' : '[data-player-hero]')
       : attack.target_unit_id
-        ? `[data-attacker-unit-id="${attack.target_unit_id}"]`
-        : `[data-attacker-card-id="${attack.target_card_id}"]`;
+        ? (spectatorAttackerIsPlayerSide ? `[data-opponent-unit-card="${attack.target_unit_id}"]` : `[data-attacker-unit-id="${attack.target_unit_id}"]`)
+        : (spectatorAttackerIsPlayerSide ? `[data-opponent-card="${attack.target_card_id}"]` : `[data-attacker-card-id="${attack.target_card_id}"]`);
     const target = document.querySelector(targetSelector) as HTMLElement | null;
     const sourceRect = source?.getBoundingClientRect();
     const targetRect = target?.getBoundingClientRect();
     const boardRect = battleScreenRef.current?.getBoundingClientRect();
     if (!boardRect) return;
     const startX = sourceRect ? sourceRect.left + sourceRect.width / 2 : boardRect.left + boardRect.width / 2;
-    const startY = sourceRect ? sourceRect.top + sourceRect.height / 2 : boardRect.top + boardRect.height * 0.28;
+    const startY = sourceRect ? sourceRect.top + sourceRect.height / 2 : boardRect.top + boardRect.height * (spectatorAttackerIsPlayerSide ? 0.72 : 0.28);
     const endX = targetRect ? targetRect.left + targetRect.width / 2 : boardRect.left + boardRect.width / 2;
-    const endY = targetRect ? targetRect.top + targetRect.height / 2 : boardRect.top + boardRect.height * 0.72;
+    const endY = targetRect ? targetRect.top + targetRect.height / 2 : boardRect.top + boardRect.height * (spectatorAttackerIsPlayerSide ? 0.28 : 0.72);
     setAttackFlight({ card: attack, event_id: attack.event_id, x: startX, y: startY, dx: endX - startX, dy: endY - startY });
     if (target) {
       target.classList.remove('battle-impact-flash');
@@ -904,7 +992,11 @@ export default function App() {
   useEffect(() => {
     if (!battleInfo) return;
     const previous = previousBattleRef.current;
-    if (previous && previous.lobby_id === battleInfo.lobby_id) {
+    const spectatorPerspectiveChanged = Boolean(
+      previous && battleInfo.is_spectator && previous.spectator_perspective_id
+      && previous.spectator_perspective_id !== battleInfo.spectator_perspective_id
+    );
+    if (previous && previous.lobby_id === battleInfo.lobby_id && !spectatorPerspectiveChanged) {
       const destroyed = [
         ...previous.played_cards.filter((oldCard) => !battleInfo.played_cards.some((card) => card.unit_instance_id === oldCard.unit_instance_id)).map((card) => ({ card, side: 'player' as const, unitId: card.unit_instance_id || `player-${card.id}` })),
         ...previous.opponent_played_cards.filter((oldCard) => !battleInfo.opponent_played_cards.some((card) => card.unit_instance_id === oldCard.unit_instance_id)).map((card) => ({ card, side: 'opponent' as const, unitId: card.unit_instance_id || `opponent-${card.id}` })),
@@ -1004,7 +1096,7 @@ export default function App() {
   }, [battleInfo?.last_hero_effects, view]);
 
   useEffect(() => {
-    if (view !== 'battle' || !battleInfo?.lobby_id || readyLobbyRef.current === battleInfo.lobby_id) return;
+    if (view !== 'battle' || !battleInfo?.lobby_id || battleInfo.is_spectator || readyLobbyRef.current === battleInfo.lobby_id) return;
     readyLobbyRef.current = battleInfo.lobby_id;
     void postMatchmaking('/api/matchmaking/ready').then((body) => {
       if (body.battle) setBattleInfo(body.battle);
@@ -1015,7 +1107,7 @@ export default function App() {
   }, [view, battleInfo?.lobby_id, initData]);
 
   useEffect(() => {
-    if (!battleInfo?.game_started || !battleInfo.turn_started_at || view !== 'battle') return;
+    if (!battleInfo?.game_started || !battleInfo.turn_started_at || view !== 'battle' || battleInfo.is_spectator) return;
     const update = () => {
       const remaining = Math.max(0, 60 - Math.floor(Date.now() / 1000 - battleInfo.turn_started_at));
       setTurnSeconds(remaining);
@@ -1030,7 +1122,7 @@ export default function App() {
   }, [battleInfo?.turn_started_at, view, turnSubmitting]);
 
   useEffect(() => {
-    if (!battleInfo?.lobby_id || !battleInfo.game_started) return;
+    if (!battleInfo?.lobby_id || !battleInfo.game_started || battleInfo.is_spectator) return;
     setFirstTurnNotice(`${battleInfo.first_player_name} ходит первым!`);
     const timer = window.setTimeout(() => setFirstTurnNotice(''), 2800);
     return () => window.clearTimeout(timer);
@@ -1046,7 +1138,7 @@ export default function App() {
   }, [searchOpen, matchStatus, battleInfo]);
 
   useEffect(() => {
-    if (view !== 'battle') return;
+    if (view !== 'battle' || battleInfo?.is_spectator) return;
     let stopped = false;
     const check = async () => {
       try {
@@ -1071,6 +1163,40 @@ export default function App() {
     void check();
     const timer = window.setInterval(check, 2000);
     return () => { stopped = true; window.clearInterval(timer); };
+  }, [view, initData, battleInfo?.is_spectator]);
+
+  useEffect(() => {
+    if (view !== 'battle' || !battleInfo?.is_spectator || !battleInfo.lobby_id || spectatorFinished) return;
+    let stopped = false;
+    const checkSpectatorMatch = async () => {
+      try {
+        const body = await postMatchmaking('/api/spectator/watch', { lobby_id: battleInfo.lobby_id });
+        if (stopped) return;
+        if (body.finished || body.status === 'finished') {
+          setSpectatorFinished(true);
+          return;
+        }
+        if (body.battle) {
+          setBattleInfo(body.battle);
+          setSpectatorFinished(false);
+        }
+      } catch {
+        // Keep the last complete snapshot visible during transient network issues.
+      }
+    };
+    void checkSpectatorMatch();
+    const timer = window.setInterval(checkSpectatorMatch, 1500);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [view, battleInfo?.is_spectator, battleInfo?.lobby_id, initData, spectatorFinished]);
+
+  useEffect(() => {
+    if (view !== 'spectator-list') return;
+    const timer = window.setInterval(() => {
+      void postMatchmaking('/api/spectator/active')
+        .then((body) => { const nextMatches = Array.isArray(body.matches) ? body.matches : []; setSpectatorMatches(nextMatches); setSpectatorPage((current) => Math.min(current, Math.max(0, Math.ceil(nextMatches.length / 6) - 1))); })
+        .catch(() => { /* keep the last list */ });
+    }, 8000);
+    return () => window.clearInterval(timer);
   }, [view, initData]);
 
   useEffect(() => {
@@ -1237,9 +1363,59 @@ export default function App() {
                 <span className="menu-icon dictionary-menu-icon">📖</span><span className="menu-card-copy"><span className="menu-card-title">Словарь</span><span className="menu-card-description">Все способности и их правила</span></span><span className="menu-arrow">↗</span>
               </button>
             </div>
+            <button type="button" className="spectator-mode-button" onClick={() => void openSpectatorList()}>
+              <span className="spectator-mode-icon">◉</span>
+              <span><b>Режим наблюдателя</b><small>Смотреть уже начатые матчи других игроков</small></span>
+              <span className="menu-arrow">↗</span>
+            </button>
           </section>
           <footer className="footer"><span>ТВОЯ КОЛЛЕКЦИЯ · ТВОЯ ИСТОРИЯ</span><span className="footer-divider" /><span>ПРОЕКТ В РАЗРАБОТКЕ</span></footer>
         </div>
+      )}
+
+      {screen.status === 'ready' && view === 'spectator-list' && (
+        <section className="spectator-screen">
+          <header className="spectator-screen-header">
+            <button className="back-button" type="button" onClick={() => setView('home')}>← В меню</button>
+            <div className="spectator-heading-copy">
+              <p className="eyebrow">ПРЯМОЙ ЭФИР АРЕНЫ</p>
+              <h1>Активные матчи</h1>
+              <p>Камера автоматически переключается на сторону игрока, чей сейчас ход.</p>
+            </div>
+            <button className="spectator-refresh-button" type="button" onClick={() => void refreshSpectatorMatches()} disabled={spectatorLoading}>
+              {spectatorLoading ? 'Обновление…' : '↻ Обновить'}
+            </button>
+          </header>
+          {spectatorError && <div className="spectator-error" role="alert">{spectatorError}</div>}
+          {spectatorLoading && spectatorMatches.length === 0 ? (
+            <div className="spectator-empty-state">Ищем матчи, которые уже начались…</div>
+          ) : spectatorMatches.length === 0 ? (
+            <div className="spectator-empty-state"><span>◉</span><b>Сейчас нет активных матчей</b><small>Когда другие игроки начнут сражения, они появятся здесь.</small></div>
+          ) : (
+            <div className="spectator-match-grid">
+              {spectatorMatches.slice(spectatorPage * 6, spectatorPage * 6 + 6).map((match) => (
+                <article className="spectator-match-card" key={match.lobby_id}>
+                  <div className="spectator-match-players">
+                    <b>{match.player1_name}</b><span>VS</span><b>{match.player2_name}</b>
+                  </div>
+                  <div className="spectator-match-meta">
+                    <span className="spectator-live-dot" />
+                    <span>Сейчас ходит: <strong>{match.turn_player_name}</strong></span>
+                  </div>
+                  <div className="spectator-match-meta spectator-match-cards-count">
+                    <span>Карты на поле: {match.player1_units_count + match.player2_units_count}</span>
+                  </div>
+                  <button type="button" className="spectator-watch-button" onClick={() => void watchSpectatorMatch(match.lobby_id)}>◉ Наблюдать</button>
+                </article>
+              ))}
+            </div>
+          )}
+          {spectatorMatches.length > 6 && <div className="spectator-pagination">
+            <button type="button" onClick={() => setSpectatorPage((current) => Math.max(0, current - 1))} disabled={spectatorPage === 0}>←</button>
+            <span>Страница <b>{spectatorPage + 1}</b> из <b>{Math.ceil(spectatorMatches.length / 6)}</b></span>
+            <button type="button" onClick={() => setSpectatorPage((current) => Math.min(Math.ceil(spectatorMatches.length / 6) - 1, current + 1))} disabled={spectatorPage >= Math.ceil(spectatorMatches.length / 6) - 1}>→</button>
+          </div>}
+        </section>
       )}
 
       {screen.status === 'ready' && view === 'dictionary' && (
@@ -1312,7 +1488,8 @@ export default function App() {
       )}
 
       {screen.status === 'ready' && view === 'battle' && battleInfo && (
-        <section ref={battleScreenRef} className="battle-screen" style={{ position: 'relative' }} aria-label="Поле боя" onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
+        <section ref={battleScreenRef} className={`battle-screen${battleInfo.is_spectator ? ' battle-screen-spectator' : ''}`} style={{ position: 'relative' }} aria-label={battleInfo.is_spectator ? 'Наблюдение за матчем' : 'Поле боя'} onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
+          {battleInfo.is_spectator && <div className="battle-spectator-banner">◉ НАБЛЮДАТЕЛЬ · ХОД: {battleInfo.turn_player_name}</div>}
           {isDesktopClient && <button type="button" className="battle-fullscreen-button battle-fullscreen-desktop-only" onClick={() => void toggleBattleFullscreen()}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>}
           <div className="battle-board">
             <div className="battle-half opponent-half">
@@ -1326,7 +1503,7 @@ export default function App() {
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
-                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse' && isDesktopClient && !suppressBattleHoverPreviewRef.current && !fieldCardPointerRef.current && attackingUnitId === null && draggingCardId === null) setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse' && isDesktopClient) { suppressBattleHoverPreviewRef.current = true; setPreviewCard(null); } else { setPreviewCard(card); } fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть ${card.title}`}>
+                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse' && isDesktopClient && !suppressBattleHoverPreviewRef.current && !fieldCardPointerRef.current && attackingUnitId === null && draggingCardId === null) setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse' && isDesktopClient) { suppressBattleHoverPreviewRef.current = true; setPreviewCard(null); } fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; if (event.pointerType !== 'mouse') { if (fieldPressTimerRef.current !== null) window.clearTimeout(fieldPressTimerRef.current); fieldPressTimerRef.current = window.setTimeout(() => { if (fieldCardPointerRef.current?.pointerId === event.pointerId) setPreviewCard(card); fieldPressTimerRef.current = null; }, 1500); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть ${card.title}`}>
                   <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
@@ -1340,16 +1517,16 @@ export default function App() {
                 <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.player.name) } as CSSProperties}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
-                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse' && isDesktopClient && !suppressBattleHoverPreviewRef.current && !fieldCardPointerRef.current && attackingUnitId === null && draggingCardId === null) setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse' && isDesktopClient) { suppressBattleHoverPreviewRef.current = true; setPreviewCard(null); } else { setPreviewCard(card); } const canAttack = Boolean(battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
+                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse' && isDesktopClient && !suppressBattleHoverPreviewRef.current && !fieldCardPointerRef.current && attackingUnitId === null && draggingCardId === null) setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse' && isDesktopClient) { suppressBattleHoverPreviewRef.current = true; setPreviewCard(null); } const canAttack = Boolean(!battleInfo.is_spectator && battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; if (event.pointerType !== 'mouse') { if (fieldPressTimerRef.current !== null) window.clearTimeout(fieldPressTimerRef.current); fieldPressTimerRef.current = window.setTimeout(() => { if (fieldCardPointerRef.current?.pointerId === event.pointerId) setPreviewCard(card); fieldPressTimerRef.current = null; }, 1500); } }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
                   <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}
               </div>
               <div className="battle-hand-area">
-                <div className="battle-hand-label">ВАША РУКА <span>{battleInfo.hand.length} КАРТ</span></div>
-                <div className="battle-hand-cards">
-                  {battleInfo.hand.map((card, index) => <article
+                <div className="battle-hand-label">{battleInfo.is_spectator ? 'РУКА ИГРОКА' : 'ВАША РУКА'} <span>{battleInfo.is_spectator ? (battleInfo.player_hand_count || 0) : battleInfo.hand.length} КАРТ</span></div>
+                <div className={`battle-hand-cards${battleInfo.is_spectator ? ' battle-spectator-hand' : ''}`}>
+                  {battleInfo.is_spectator ? Array.from({ length: Math.min(5, battleInfo.player_hand_count || 0) }, (_, index) => <div className="battle-card-back spectator-card-back" key={index}><span>✦</span></div>) : battleInfo.hand.map((card, index) => <article
                     className={`battle-hand-card${getRarityFrameClass(card.rarity)}${drawnCardIds.includes(card.id) ? ' battle-card-draw-in' : ''}${draggingCardId === card.id ? ' is-being-dragged' : ''}`} key={card.id}
                     style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(14px) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
                     onPointerEnter={(event) => { if (event.pointerType === 'mouse' && isDesktopClient && !suppressBattleHoverPreviewRef.current && draggingCardId === null && attackingUnitId === null) setPreviewCard(card); }}
@@ -1365,7 +1542,10 @@ export default function App() {
                       event.preventDefault();
                       if (handPressTimerRef.current !== null) window.clearTimeout(handPressTimerRef.current);
                       handPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canPlay };
-                      setPreviewCard(card);
+                      handPressTimerRef.current = window.setTimeout(() => {
+                        if (handPointerRef.current?.pointerId === event.pointerId) setPreviewCard(card);
+                        handPressTimerRef.current = null;
+                      }, 1500);
                     }}
                     onPointerMove={(event) => {
                       const pending = handPointerRef.current;
@@ -1464,15 +1644,18 @@ export default function App() {
             </div>
           </div>}
           <div className="battle-test-finish-wrap">
-            <button type="button" className="battle-test-finish-button" onClick={finishMatchTest}>Завершить тест</button>
+            {battleInfo.is_spectator
+              ? <button type="button" className="battle-test-finish-button spectator-leave-button" onClick={leaveSpectator}>← К СПИСКУ МАТЧЕЙ</button>
+              : <button type="button" className="battle-test-finish-button" onClick={finishMatchTest}>Завершить тест</button>}
           </div>
-          <div className={`battle-turn-status${battleInfo.is_my_turn ? ' is-my-turn' : ''}`}>{!battleInfo.game_started ? 'ОЖИДАНИЕ СТАРТА' : battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</div>
-          <div className="battle-turn-controls">
+          <div className={`battle-turn-status${battleInfo.is_my_turn ? ' is-my-turn' : ''}`}>{battleInfo.is_spectator ? `НАБЛЮДЕНИЕ · ХОД: ${battleInfo.turn_player_name}` : !battleInfo.game_started ? 'ОЖИДАНИЕ СТАРТА' : battleInfo.is_my_turn ? 'ВАШ ХОД' : `ХОД: ${battleInfo.turn_player_name}`}</div>
+          {!battleInfo.is_spectator && <div className="battle-turn-controls">
             <button type="button" className="battle-end-turn-button" onClick={() => void endBattleTurn()} disabled={!battleInfo.game_started || !battleInfo.is_my_turn || turnSubmitting} aria-label={turnSubmitting ? 'Передача хода' : 'Закончить ход'} title={turnSubmitting ? 'Передача хода' : 'Закончить ход'}>
               <b className="battle-turn-timer" style={{ color: `hsl(${Math.max(0, turnSeconds >= 30 ? 55 + ((turnSeconds - 30) / 30) * 65 : ((turnSeconds - 10) / 20) * 55)}, 82%, 58%)` }}>{battleInfo.game_started ? `0:${String(turnSeconds).padStart(2, '0')}` : '—:—'}</b>
               <span className="battle-hourglass" aria-hidden="true">⌛</span>
             </button>
-          </div>
+          </div>}
+          {spectatorFinished && battleInfo.is_spectator && <div className="battle-spectator-finished" role="status">МАТЧ ЗАВЕРШЁН</div>}
           {previewCard && <div className="card-modal-backdrop battle-card-inspection-backdrop" role="presentation">
             <section className={`card-modal battle-card-inspection${getRarityFrameClass(previewCard.rarity)}`} role="dialog" aria-label={`Карта ${previewCard.title}`}>
               <div className="card-modal-artwork">
