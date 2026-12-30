@@ -23,7 +23,8 @@ type Card = {
   effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>;
 };
 
-type BattleCard = { id: number; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
+type BattleCard = { id: number; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; burn_remaining?: number; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
+type PendingBattlePlay = { cardId: number; insertIndex: number; targetKind: 'ally' | 'enemy'; allyTargetUnitId?: string };
 type BattleInfo = {
   lobby_id: string;
   player: { name: string; photo_url: string; health: number };
@@ -97,6 +98,16 @@ function getBattleNameFontSize(name: string): string {
   return `${Math.max(4.1, Math.min(14, 165 / length))}px`;
 }
 
+function getRarityFrameClass(rarity?: string): string {
+  const value = String(rarity || '').trim().toLowerCase();
+  if (!value || value.includes('limited') || value.includes('highlight')) return '';
+  if (value.includes('legendary')) return ' rarity-frame rarity-frame-legendary';
+  if (value.includes('epic')) return ' rarity-frame rarity-frame-epic';
+  if (value.includes('rare')) return ' rarity-frame rarity-frame-rare';
+  if (value.includes('common')) return ' rarity-frame rarity-frame-common';
+  return '';
+}
+
 const COLLECTION_PAGE_SIZE = 6;
 const HERO_PAGE_SIZE = 3;
 const DICTIONARY_PAGE_SIZE = 3;
@@ -137,6 +148,8 @@ const ABILITY_DICTIONARY = [
   { type: 'discharge', name: 'Разряд', icon: '▶', description: 'В следующий ход противника его максимальное количество зарядов увеличится на 1 меньше обычного. Затем накопление зарядов продолжится как обычно.', timing: 'Срабатывает один раз при розыгрыше карты.' },
   { type: 'shield', name: 'Щит', icon: '🛡', description: 'Поглощает первый полученный картой урон — как от атаки противника, так и от ответного удара после собственной атаки.', timing: 'Действует, пока щит не поглотит первый урон. После этого щит ломается.' },
   { type: 'double_attack', name: 'Двойная атака', icon: '⚔', description: 'Позволяет этой карте атаковать дважды за один ход.', timing: 'Постоянный эффект: действует всё время, пока карта находится на поле боя.' },
+  { type: 'speed', name: 'Скорость', icon: '💨', description: 'Карта может атаковать сразу после розыгрыша, не дожидаясь следующего хода.', timing: 'Постоянный эффект: отменяет ожидание одного хода после розыгрыша.' },
+  { type: 'on_play_burn', name: 'Ожог', icon: '🔥', description: 'При розыгрыше выберите карту противника. В начале двух следующих ходов её владельца она получает по 1 урону.', timing: 'Срабатывает один раз при розыгрыше. Длительность Ожога — 2 хода цели.' },
   { type: 'acrobat', name: 'Акробат', icon: '🤸', description: 'При каждом получении урона имеет 33% шанс полностью уклониться от него.', timing: 'Проверяется отдельно при каждом получении урона.' },
   { type: 'transformation', name: 'Трансформация', icon: '🔄', description: 'В начале каждого своего хода меняет местами атаку и текущее здоровье.', timing: 'Срабатывает в начале каждого вашего хода.' },
   { type: 'mercenary', name: 'Наёмник', icon: '🎯', description: 'Если эта карта уничтожает вражескую карту, получает +1 к атаке и +1 к здоровью.', timing: 'Срабатывает каждый раз, когда эта карта добивает другую карту.' },
@@ -161,6 +174,7 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       if (type === 'on_play_draw') badge = '▶ ВЗЯТЬ КАРТУ';
       else if (type === 'on_play_extra_charge') badge = '▶ +1 ЗАРЯД В СЛЕДУЮЩИЙ ХОД';
       else if (type === 'grant_ally_shield') badge = '▶ ЩИТ СОЮЗНИКУ';
+      else if (type === 'on_play_burn') badge = '▶ ОЖОГ';
       else if (type === 'summon') badge = `▶ ПРИЗЫВ: ${String(effect.summon_card_title || (effect.card_id ? `#${effect.card_id}` : 'НЕ НАСТРОЕН')).toLocaleUpperCase('ru-RU')}`;
       const shortDescriptions: Record<string, string> = {
         defender: 'Противник может атаковать только карты с «Защитником», пока они есть на поле.',
@@ -171,6 +185,8 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         discharge: 'В следующий ход противника его максимум зарядов увеличится на 1 меньше.',
         shield: 'Полностью поглощает первый полученный урон.',
         double_attack: 'Может атаковать дважды за ход.',
+        speed: 'Может атаковать сразу после розыгрыша.',
+        on_play_burn: 'Выберите карту противника: в начале двух следующих ходов она получит по 1 урону.',
         acrobat: 'Имеет 33% шанс уклониться от каждого получаемого урона.',
         transformation: 'В начале вашего хода меняет местами атаку и здоровье.',
         mercenary: 'Уничтожив карту противника, получает +1 к атаке и здоровью.',
@@ -250,7 +266,7 @@ export default function App() {
   const [draggingCardId, setDraggingCardId] = useState<number | null>(null);
   const [dragPosition, setDragPosition] = useState<{ x: number; y: number } | null>(null);
   const [playingCard, setPlayingCard] = useState(false);
-  const [pendingPlay, setPendingPlay] = useState<{ cardId: number; insertIndex: number } | null>(null);
+  const [pendingPlay, setPendingPlay] = useState<PendingBattlePlay | null>(null);
   const [grantedShieldUnitIds, setGrantedShieldUnitIds] = useState<string[]>([]);
   const [brokenShieldUnitIds, setBrokenShieldUnitIds] = useState<string[]>([]);
   const [summonedUnitIds, setSummonedUnitIds] = useState<string[]>([]);
@@ -489,7 +505,7 @@ export default function App() {
     } finally { setTurnSubmitting(false); }
   };
 
-  const submitBattleCard = async (cardId: number, insertIndex: number, targetUnitId?: string) => {
+  const submitBattleCard = async (cardId: number, insertIndex: number, targetUnitId?: string, targetEnemyUnitId?: string) => {
     if (!battleInfo || !battleInfo.game_started || !battleInfo.is_my_turn || playingCard) return;
     const card = battleInfo.hand.find((item) => item.id === cardId);
     if (!card) return;
@@ -508,6 +524,7 @@ export default function App() {
         card_id: cardId,
         insert_index: insertIndex,
         ...(targetUnitId ? { target_unit_id: targetUnitId } : {}),
+        ...(targetEnemyUnitId ? { target_enemy_unit_id: targetEnemyUnitId } : {}),
       });
       if (body.battle) setBattleInfo(body.battle);
     } catch (error) {
@@ -525,21 +542,37 @@ export default function App() {
     const card = battleInfo.hand.find((item) => item.id === cardId);
     if (!card || battleInfo.charges < card.value) { setDraggingCardId(null); setDragPosition(null); return; }
     const needsAllyTarget = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'grant_ally_shield') || false;
+    const needsEnemyTarget = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'on_play_burn') || false;
+    setPreviewCard(null);
+    setDraggingCardId(null);
+    setDragPosition(null);
     if (needsAllyTarget && !targetUnitId) {
-      setPendingPlay({ cardId, insertIndex });
-      setPreviewCard(null);
-      setDraggingCardId(null);
-      setDragPosition(null);
+      setPendingPlay({ cardId, insertIndex, targetKind: 'ally' });
+      return;
+    }
+    if (needsEnemyTarget && battleInfo.opponent_played_cards.length > 0) {
+      setPendingPlay({ cardId, insertIndex, targetKind: 'enemy', allyTargetUnitId: targetUnitId });
       return;
     }
     await submitBattleCard(cardId, insertIndex, targetUnitId);
   };
 
-  const choosePendingAllyTarget = (targetUnitId: string) => {
+  const choosePendingTarget = (targetUnitId: string) => {
     if (!pendingPlay) return;
     const pending = pendingPlay;
+    if (pending.targetKind === 'ally') {
+      const card = battleInfo?.hand.find((item) => item.id === pending.cardId);
+      const needsEnemyTarget = card?.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'on_play_burn') || false;
+      if (needsEnemyTarget && (battleInfo?.opponent_played_cards.length || 0) > 0) {
+        setPendingPlay({ ...pending, targetKind: 'enemy', allyTargetUnitId: targetUnitId });
+        return;
+      }
+      setPendingPlay(null);
+      void submitBattleCard(pending.cardId, pending.insertIndex, targetUnitId);
+      return;
+    }
     setPendingPlay(null);
-    void submitBattleCard(pending.cardId, pending.insertIndex, targetUnitId);
+    void submitBattleCard(pending.cardId, pending.insertIndex, pending.allyTargetUnitId, targetUnitId);
   };
 
   const submitAttack = async (target: { type: 'card' | 'hero'; id?: number; unitId?: string }) => {
@@ -1215,8 +1248,8 @@ export default function App() {
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
-                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть ${card.title}`}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
+                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть ${card.title}`}>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
               </div>
@@ -1228,8 +1261,8 @@ export default function App() {
                 <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.player.name) } as CSSProperties}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong></span></div>
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
-                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); const canAttack = Boolean(battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
-                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div>
+                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }} onPointerLeave={(event) => { if (event.pointerType === 'mouse' && fieldCardPointerRef.current?.pointerId !== event.pointerId) setPreviewCard(null); }} onPointerDown={(event) => { event.preventDefault(); const canAttack = Boolean(battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; setPreviewCard(card); }} onContextMenu={(event) => event.preventDefault()} aria-label={`Зажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
+                  <div className="battle-card-art"><img src={card.image_url} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}</div>
                   <div className="battle-card-abilities">{getCardAbilityDescriptions(card.effects).map((ability) => <span key={`${card.id}-${ability.name}`}><b>{ability.badge}</b>{ability.name}</span>)}</div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}
@@ -1238,7 +1271,7 @@ export default function App() {
                 <div className="battle-hand-label">ВАША РУКА <span>{battleInfo.hand.length} КАРТ</span></div>
                 <div className="battle-hand-cards">
                   {battleInfo.hand.map((card, index) => <article
-                    className={`battle-hand-card${drawnCardIds.includes(card.id) ? ' battle-card-draw-in' : ''}${draggingCardId === card.id ? ' is-being-dragged' : ''}`} key={card.id}
+                    className={`battle-hand-card${getRarityFrameClass(card.rarity)}${drawnCardIds.includes(card.id) ? ' battle-card-draw-in' : ''}${draggingCardId === card.id ? ' is-being-dragged' : ''}`} key={card.id}
                     style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(14px) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
                     onPointerEnter={(event) => { if (event.pointerType === 'mouse') setPreviewCard(card); }}
                     onPointerLeave={(event) => { if (event.pointerType === 'mouse') setPreviewCard(null); }}
@@ -1298,37 +1331,42 @@ export default function App() {
           </div>
           {draggingCardId !== null && dragPosition && (() => {
             const draggedCard = battleInfo.hand.find((item) => item.id === draggingCardId);
-            return draggedCard ? <div className="battle-drag-ghost" style={{ left: dragPosition.x, top: dragPosition.y }}>
+            return draggedCard ? <div className={`battle-drag-ghost${getRarityFrameClass(draggedCard.rarity)}`} style={{ left: dragPosition.x, top: dragPosition.y }}>
               <div className="battle-card-art"><img src={draggedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{draggedCard.value}</span></div>
             </div> : null;
           })()}
-          {destroyedCards.map(({ card, side, unitId }) => <div className={`battle-destroyed-card ${side}`} key={`${side}-${unitId}`}><div className="battle-card-art"><img src={card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥0</span></div></div>)}
-          {attackFlight && <div className="battle-attack-flight" style={{ left: attackFlight.x, top: attackFlight.y, ['--attack-dx' as string]: `${attackFlight.dx}px`, ['--attack-dy' as string]: `${attackFlight.dy}px` } as CSSProperties}><div className="battle-card-art"><img src={attackFlight.card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{attackFlight.card.attack}</span><span className="battle-card-badge battle-card-hp">♥{attackFlight.card.hp}</span></div></div>}
-          {attackingUnitId !== null && dragPosition && (() => { const card = battleInfo.played_cards.find((item) => item.unit_instance_id === attackingUnitId); return card ? <><div className="battle-attack-ghost" style={{ left: dragPosition.x, top: dragPosition.y }}><div className="battle-card-art"><img src={card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div></div><div className="battle-attack-instruction">ОТПУСТИТЕ НА ЦЕЛИ ДЛЯ АТАКИ</div></> : null; })()}
+          {destroyedCards.map(({ card, side, unitId }) => <div className={`battle-destroyed-card ${side}${getRarityFrameClass(card.rarity)}`} key={`${side}-${unitId}`}><div className="battle-card-art"><img src={card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥0</span></div></div>)}
+          {attackFlight && <div className={`battle-attack-flight${getRarityFrameClass(attackFlight.card.rarity)}`} style={{ left: attackFlight.x, top: attackFlight.y, ['--attack-dx' as string]: `${attackFlight.dx}px`, ['--attack-dy' as string]: `${attackFlight.dy}px` } as CSSProperties}><div className="battle-card-art"><img src={attackFlight.card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{attackFlight.card.attack}</span><span className="battle-card-badge battle-card-hp">♥{attackFlight.card.hp}</span></div></div>}
+          {attackingUnitId !== null && dragPosition && (() => { const card = battleInfo.played_cards.find((item) => item.unit_instance_id === attackingUnitId); return card ? <><div className={`battle-attack-ghost${getRarityFrameClass(card.rarity)}`} style={{ left: dragPosition.x, top: dragPosition.y }}><div className="battle-card-art"><img src={card.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span></div></div><div className="battle-attack-instruction">ОТПУСТИТЕ НА ЦЕЛИ ДЛЯ АТАКИ</div></> : null; })()}
           {gameResult && <div className="battle-result-overlay" role="dialog" aria-modal="true"><div className="battle-result-panel"><strong>{gameResult === 'win' ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ'}</strong><button type="button" className="match-primary-button" onClick={() => void finishMatchTest()}>ВЫХОД В ГЛАВНОЕ МЕНЮ</button></div></div>}
           {!battleInfo.game_started && <div className="battle-start-wait" role="status"><div className="battle-start-wait-icon">⚔</div><b>ОЖИДАНИЕ СОПЕРНИКА</b><span>{battleInfo.both_players_ready ? 'Синхронизируем начало матча…' : 'Поле боя загружено. Ждём подключения второго игрока…'}</span><i className="battle-start-wait-dots"><em /><em /><em /></i></div>}
           {dischargeAnimation && <div className="battle-discharge-animation" key={dischargeAnimation.event_id} aria-live="polite"><span>⚡</span><strong>РАЗРЯД!</strong><small>−1 К МАКСИМУМУ ЗАРЯДОВ НА СЛЕДУЮЩЕМ ХОДУ</small></div>}
           {fatigueDamage && <div className="battle-fatigue-animation" key={fatigueDamage.event_id} aria-live="polite"><span className="battle-fatigue-icon">☠</span><strong>−{fatigueDamage.damage}</strong><small>УРОН ОТ УСТАЛОСТИ</small></div>}
           {burnedCard && <div className="battle-burn-animation" key={battleInfo.last_burned_card?.event_id || burnedCard.id} aria-hidden="true">
-            <div className="battle-burn-card"><div className="battle-card-art"><img src={burnedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{burnedCard.value}</span><span className="battle-card-badge battle-card-attack">⚔{burnedCard.attack}</span><span className="battle-card-badge battle-card-hp">♥{burnedCard.hp}</span></div></div>
+            <div className={`battle-burn-card${getRarityFrameClass(burnedCard.rarity)}`}><div className="battle-card-art"><img src={burnedCard.image_url} alt="" draggable={false} /><span className="battle-card-badge battle-card-cost">⚡{burnedCard.value}</span><span className="battle-card-badge battle-card-attack">⚔{burnedCard.attack}</span><span className="battle-card-badge battle-card-hp">♥{burnedCard.hp}</span></div></div>
             <span className="battle-burn-label">СЖИГАНИЕ КАРТЫ</span>
           </div>}
           {firstTurnNotice && <div role="status" style={{ position: 'absolute', top: '12%', left: '50%', transform: 'translateX(-50%)', zIndex: 30, padding: '10px 18px', borderRadius: 12, background: 'rgba(20, 24, 36, .94)', color: '#fff', fontWeight: 700, boxShadow: '0 6px 24px rgba(0,0,0,.35)', whiteSpace: 'nowrap' }}>{firstTurnNotice}</div>}
-          {pendingPlay && <div className="battle-ability-target-overlay" role="dialog" aria-modal="true" aria-label="Выбор союзника для щита">
+          {pendingPlay && <div className="battle-ability-target-overlay" role="dialog" aria-modal="true" aria-label={pendingPlay.targetKind === 'ally' ? 'Выбор союзной карты для Щита' : 'Выбор карты противника для Ожога'}>
             <div className="battle-ability-target-panel">
-              <strong>КОМУ ДАТЬ ЩИТ?</strong>
-              <p>Выберите союзную карту, которая получит Щит.</p>
+              <strong>{pendingPlay.targetKind === 'ally' ? 'КОМУ ДАТЬ ЩИТ?' : 'КОГО ПОДЖЕЧЬ?'}</strong>
+              <p>{pendingPlay.targetKind === 'ally' ? 'Выберите союзную карту, которая получит Щит.' : 'Выберите карту противника. Она будет получать 1 урон в начале двух следующих своих ходов.'}</p>
               <div className="battle-ability-target-grid">
-                {(() => {
-                  const candidate = battleInfo.hand.find((item) => item.id === pendingPlay.cardId);
-                  return candidate ? <button type="button" className="battle-ability-target-card battle-ability-target-self" onClick={() => choosePendingAllyTarget('self')}>
-                    {candidate.image_url ? <img src={candidate.image_url} alt="" /> : <span>✦</span>}
-                    <b>{candidate.title}</b><small>НОВАЯ КАРТА</small>
-                  </button> : null;
-                })()}
-                {battleInfo.played_cards.map((ally) => <button type="button" className="battle-ability-target-card" key={ally.unit_instance_id || `${ally.id}-${ally.title}`} onClick={() => choosePendingAllyTarget(ally.unit_instance_id || '')} disabled={!ally.unit_instance_id}>
-                  {ally.image_url ? <img src={ally.image_url} alt="" /> : <span>✦</span>}
-                  <b>{ally.title}</b><small>⚔{ally.attack} · ♥{ally.hp}</small>
+                {pendingPlay.targetKind === 'ally' ? <>
+                  {(() => {
+                    const candidate = battleInfo.hand.find((item) => item.id === pendingPlay.cardId);
+                    return candidate ? <button type="button" className={`battle-ability-target-card battle-ability-target-self${getRarityFrameClass(candidate.rarity)}`} onClick={() => choosePendingTarget('self')}>
+                      {candidate.image_url ? <img src={candidate.image_url} alt="" /> : <span>✦</span>}
+                      <b>{candidate.title}</b><small>НОВАЯ КАРТА</small>
+                    </button> : null;
+                  })()}
+                  {battleInfo.played_cards.map((ally) => <button type="button" className={`battle-ability-target-card${getRarityFrameClass(ally.rarity)}`} key={ally.unit_instance_id || `${ally.id}-${ally.title}`} onClick={() => choosePendingTarget(ally.unit_instance_id || '')} disabled={!ally.unit_instance_id}>
+                    {ally.image_url ? <img src={ally.image_url} alt="" /> : <span>✦</span>}
+                    <b>{ally.title}</b><small>⚔{ally.attack} · ♥{ally.hp}</small>
+                  </button>)}
+                </> : battleInfo.opponent_played_cards.map((enemy) => <button type="button" className={`battle-ability-target-card battle-ability-target-enemy${getRarityFrameClass(enemy.rarity)}`} key={enemy.unit_instance_id || `${enemy.id}-${enemy.title}`} onClick={() => choosePendingTarget(enemy.unit_instance_id || '')} disabled={!enemy.unit_instance_id}>
+                  {enemy.image_url ? <img src={enemy.image_url} alt="" /> : <span>✦</span>}
+                  <b>{enemy.title}</b><small>⚔{enemy.attack} · ♥{enemy.hp}</small>
                 </button>)}
               </div>
               <button type="button" className="battle-ability-target-cancel" onClick={() => setPendingPlay(null)}>ОТМЕНА</button>
@@ -1345,7 +1383,7 @@ export default function App() {
             </button>
           </div>
           {previewCard && <div className="card-modal-backdrop battle-card-inspection-backdrop" role="presentation">
-            <section className="card-modal battle-card-inspection" role="dialog" aria-label={`Карта ${previewCard.title}`}>
+            <section className={`card-modal battle-card-inspection${getRarityFrameClass(previewCard.rarity)}`} role="dialog" aria-label={`Карта ${previewCard.title}`}>
               <div className="card-modal-artwork">
                 {previewCard.image_url ? <img src={previewCard.image_url} alt={previewCard.title} draggable={false} /> : <div className="battle-card-placeholder">✦</div>}
                 <div className="card-stat-badge card-stat-cost"><span>⚡</span><b>{previewCard.value}</b></div>
@@ -1380,7 +1418,7 @@ export default function App() {
                 {visibleCards.length === 0 ? <div className="empty-collection">Нет карт, подходящих под выбранные фильтры.</div> : (
                   <div className="cards-grid collection-list-grid">
                     {pageCards.map((card) => (
-                      <article className={`collection-card-item collection-list-item ${card.count === 0 ? 'not-owned' : 'owned'} ${card.stats_available && !card.unavailable ? 'card-expandable' : ''}`} key={card.id}>
+                      <article className={`collection-card-item collection-list-item ${getRarityFrameClass(card.rarity)} ${card.count === 0 ? 'not-owned' : 'owned'} ${card.stats_available && !card.unavailable ? 'card-expandable' : ''}`} key={card.id}>
                         <button
                           className="card-artwork card-artwork-button"
                           type="button"
@@ -1522,7 +1560,7 @@ export default function App() {
 
       {selectedCard && (
         <div className="card-modal-backdrop" role="presentation" onClick={() => setSelectedCard(null)}>
-          <section className="card-modal" role="dialog" aria-modal="true" aria-label={`Карточка ${selectedCard.title}`} onClick={(event) => event.stopPropagation()}>
+          <section className={`card-modal${getRarityFrameClass(selectedCard.rarity)}`} role="dialog" aria-modal="true" aria-label={`Карточка ${selectedCard.title}`} onClick={(event) => event.stopPropagation()}>
             <button className="card-modal-close" type="button" onClick={() => setSelectedCard(null)} aria-label="Закрыть">×</button>
             <div className="card-modal-artwork">
               {selectedCard.media_type === 'animation' && (selectedCard.image_url.startsWith('/api/cards/') || /\.(mp4|webm|mov)(\?|$)/i.test(selectedCard.image_url)) ? (

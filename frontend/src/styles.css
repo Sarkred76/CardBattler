@@ -3055,3 +3055,105 @@ h1, h2, p { margin-top: 0; }
     height:50px !important;
   }
 }
+
+
+/* Rarity borders for cards in battle, hand, collection and detail views.
+   Hero selection is intentionally not decorated. */
+.rarity-frame {
+  position: relative !important;
+  isolation: isolate;
+  border-width: 1px !important;
+  border-style: solid !important;
+}
+.rarity-frame-common {
+  border-color: #9aa2ad !important;
+  box-shadow: inset 0 0 0 1px rgba(205, 211, 220, .16), 0 0 3px rgba(185, 194, 205, .12) !important;
+}
+.rarity-frame-rare {
+  border-color: #438fe8 !important;
+  box-shadow: inset 0 0 0 1px rgba(82, 161, 255, .26), 0 0 7px rgba(40, 125, 245, .25) !important;
+}
+.rarity-frame-rare::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border: 1px solid rgba(133, 192, 255, .4);
+  border-radius: inherit;
+  background: linear-gradient(125deg, transparent 0%, rgba(116, 184, 255, .09) 48%, transparent 100%);
+  pointer-events: none;
+}
+.rarity-frame-epic {
+  border-color: #9b5bdf !important;
+  box-shadow: inset 0 0 0 1px rgba(190, 129, 255, .27), 0 0 9px rgba(147, 67, 220, .28) !important;
+}
+.rarity-frame-epic::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border: 1px solid rgba(208, 157, 255, .46);
+  border-radius: inherit;
+  background: linear-gradient(135deg, transparent 10%, rgba(190, 133, 255, .12) 48%, transparent 88%);
+  pointer-events: none;
+}
+.rarity-frame-legendary {
+  border-color: #d39a34 !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 215, 112, .42), 0 0 9px rgba(230, 160, 38, .28) !important;
+}
+.rarity-frame-legendary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border: 1px solid rgba(255, 224, 139, .82);
+  border-radius: inherit;
+  background: linear-gradient(108deg, transparent 0%, transparent 37%, rgba(255, 236, 164, .32) 49%, transparent 61%, transparent 100%);
+  background-size: 220% 100%;
+  animation: rarity-legendary-shimmer 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes rarity-legendary-shimmer {
+  0%, 18% { background-position: 120% 0; }
+  70%, 100% { background-position: -120% 0; }
+}
+
+/* Compact Burn status: the digit is the remaining number of target turns. */
+.battle-card-art { position: relative; }
+.battle-burn-status {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 23px;
+  height: 14px;
+  padding: 0 3px;
+  border: 1px solid rgba(255, 133, 76, .88);
+  border-radius: 9px;
+  background: rgba(63, 18, 12, .9);
+  color: #fff1e9;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, .55), inset 0 0 3px rgba(255, 103, 55, .28);
+  font-size: 8px;
+  line-height: 1;
+  pointer-events: none;
+}
+.battle-burn-status b {
+  font-size: 8px;
+  font-weight: 900;
+  line-height: 1;
+}
+.battle-burn-status i {
+  min-width: 7px;
+  color: #ffd9a8;
+  font-size: 8px;
+  font-style: normal;
+  font-weight: 900;
+  text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rarity-frame-legendary::after { animation: none; }
+}
