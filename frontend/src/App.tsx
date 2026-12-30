@@ -296,6 +296,7 @@ export default function App() {
   const [sortMode, setSortMode] = useState<'id' | 'rarity-asc' | 'rarity-desc' | 'cost-asc' | 'cost-desc'>('id');
   const [sortModalOpen, setSortModalOpen] = useState(false);
   const [rarityFilter, setRarityFilter] = useState('Все редкости');
+  const [costFilter, setCostFilter] = useState('all');
   const [onlyDeckEligible, setOnlyDeckEligible] = useState(false);
   const [selectedCard, setSelectedCard] = useState<Card | null>(null);
   const [deckIds, setDeckIds] = useState<number[]>([]);
@@ -946,12 +947,22 @@ export default function App() {
     return [...RARITY_ORDER.filter((rarity) => unique.includes(rarity)), ...unique.filter((rarity) => !RARITY_ORDER.includes(rarity)).sort()];
   }, [cards]);
 
+  const availableCardCosts = useMemo(() => {
+    return Array.from(new Set(
+      cards
+        .filter((card) => card.rarity.trim().toLowerCase() !== 'limited')
+        .map((card) => Number(card.value))
+        .filter((value) => Number.isFinite(value) && value >= 0),
+    )).sort((a, b) => a - b);
+  }, [cards]);
+
   const visibleCards = useMemo(() => {
     const filtered = cards.filter((card) => {
       if (card.rarity.trim().toLowerCase() === 'limited') return false;
       const rarityMatches = rarityFilter === 'Все редкости' || card.rarity === rarityFilter;
+      const costMatches = costFilter === 'all' || Number(card.value) === Number(costFilter);
       const canAddToDeck = card.count > 0 && card.stats_available === true && !card.unavailable && card.rarity.toLowerCase() !== 'highlight';
-      return rarityMatches && (!onlyDeckEligible || canAddToDeck);
+      return rarityMatches && costMatches && (!onlyDeckEligible || canAddToDeck);
     });
     if (sortMode === 'id') {
       filtered.sort((a, b) => a.id - b.id);
@@ -969,7 +980,7 @@ export default function App() {
       });
     }
     return filtered;
-  }, [cards, rarityFilter, sortMode, onlyDeckEligible]);
+  }, [cards, rarityFilter, costFilter, sortMode, onlyDeckEligible]);
 
   const availableGameCardCount = useMemo(() => cards.reduce((total, card) => {
     const isAvailableForGame = card.count > 0
@@ -1892,6 +1903,12 @@ export default function App() {
             <label className="sort-modal-field" htmlFor="rarity-filter">Редкость
               <select id="rarity-filter" value={rarityFilter} onChange={(event) => { setRarityFilter(event.target.value); setPage(0); }}>
                 <option>Все редкости</option>{rarities.map((rarity) => <option key={rarity}>{rarity}</option>)}
+              </select>
+            </label>
+            <label className="sort-modal-field" htmlFor="cost-filter">Стоимость карты
+              <select id="cost-filter" value={costFilter} onChange={(event) => { setCostFilter(event.target.value); setPage(0); }}>
+                <option value="all">Любая стоимость</option>
+                {availableCardCosts.map((cost) => <option key={cost} value={String(cost)}>{cost} {cost === 1 ? 'заряд' : cost >= 2 && cost <= 4 ? 'заряда' : 'зарядов'}</option>)}
               </select>
             </label>
             <label className="deck-eligible-toggle sort-modal-toggle">
