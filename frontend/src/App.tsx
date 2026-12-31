@@ -269,7 +269,7 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         name: type === 'on_play_draw' ? 'Возьмите карту' : name,
         icon: definition?.icon || '✦',
         description: type === 'hero_resistance' && resistanceCardId > 0
-          ? `После смерти каждых 3 союзных карт призывает ${resistanceCardTitle ? `«${resistanceCardTitle}»` : `карту #${resistanceCardId}`} (ID ${resistanceCardId}), если есть свободное место на поле.`
+          ? `После смерти каждых 3 союзных карт призывает ${resistanceCardTitle ? `«${resistanceCardTitle}»` : 'указанную карту'}, если есть свободное место на поле.`
           : shortDescriptions[type] || String(effect.description || definition?.description || ''),
         badge,
       };
@@ -1870,7 +1870,7 @@ export default function App() {
                 <div className={`battle-hand-cards${battleInfo.is_spectator ? ' battle-spectator-hand' : ''}`}>
                   {battleInfo.is_spectator ? Array.from({ length: Math.min(5, battleInfo.player_hand_count || 0) }, (_, index) => <div className="battle-card-back spectator-card-back" key={index}><span>✦</span></div>) : battleInfo.hand.map((card, index) => <article
                     className={`battle-hand-card${getRarityFrameClass(card.rarity)}${drawnHandKeys.includes(getHandInstanceKey(card, index)) ? ' battle-card-draw-in' : ''}${draggingHandKey === getHandInstanceKey(card, index) ? ' is-being-dragged' : ''}`} key={getHandInstanceKey(card, index)}
-                    style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(calc(50% + 14px)) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
+                    style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(calc(30% + 14px)) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
                     onPointerDown={(event) => {
                       const needsSummonSlot = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'summon') || false;
                       const canPlay = battleInfo.game_started && battleInfo.is_my_turn && battleInfo.charges >= card.value && battleInfo.played_cards.length + (needsSummonSlot ? 2 : 1) <= 5 && !playingCard && !pendingPlay;
