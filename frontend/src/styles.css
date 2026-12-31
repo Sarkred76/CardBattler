@@ -3958,3 +3958,28 @@ h1, h2, p { margin-top: 0; }
   .battle-solar-boost,
   .battle-black-lantern-hand { animation: none !important; }
 }
+
+
+/* Hero ability details: long-press on either player's ability badge. */
+.battle-opponent-hero-ability, .battle-hero-ability-passive { cursor: help; touch-action: pan-y; }
+.battle-hero-ability-passive { font-family: inherit; }
+.hero-ability-inspection-backdrop { position: absolute; inset: 0; z-index: 90; display: grid; place-items: center; padding: 18px; background: rgba(3,8,15,.72); backdrop-filter: blur(4px); }
+.hero-ability-inspection { position: relative; width: min(330px, 82vw); padding: 20px 22px 18px; border: 1px solid rgba(135,196,235,.65); border-radius: 15px; color: #edf6ff; text-align: center; background: linear-gradient(145deg, rgba(28,48,68,.99), rgba(9,18,30,.99)); box-shadow: 0 16px 48px rgba(0,0,0,.62), inset 0 1px rgba(255,255,255,.12); }
+.hero-ability-inspection-icon { font-size: 32px; line-height: 1.2; }
+.hero-ability-inspection h3 { margin: 8px 0 5px; font-size: 16px; }
+.hero-ability-inspection-kind { color: #9dc8e9; font-size: 9px; font-weight: 900; letter-spacing: .08em; }
+.hero-ability-inspection p { margin: 13px 0 2px; color: #e0eaf4; font-size: 12px; line-height: 1.5; }
+.hero-ability-inspection-close { position: absolute; top: 5px; right: 8px; border: 0; color: #d7e5f1; background: transparent; font-size: 23px; cursor: pointer; }
+
+/* A custom undead hand rises from the card instead of an emoji. */
+.battle-black-lantern-hand { width: 35px; height: 53px; bottom: -7%; display: grid; place-items: end center; }
+.zombie-hand-palm { position: relative; display: block; width: 19px; height: 25px; margin-bottom: 0; border: 1.5px solid #6f9c72; border-radius: 48% 48% 35% 35%; background: linear-gradient(110deg,#b2d49a 0%,#6f9d70 55%,#355b49 100%); box-shadow: inset -4px -3px 5px rgba(0,0,0,.35), 0 0 9px rgba(121,255,163,.45); animation: zombie-hand-grab 1.3s cubic-bezier(.18,.72,.28,1) both; }
+.zombie-hand-palm > i { position: absolute; bottom: 17px; width: 5px; height: 19px; border: 1px solid #638b68; border-radius: 5px 5px 2px 2px; background: linear-gradient(90deg,#c1dba4,#638d69); transform-origin: bottom center; }
+.zombie-hand-palm > i:nth-child(1) { left: 0; height: 14px; transform: rotate(-24deg); }
+.zombie-hand-palm > i:nth-child(2) { left: 4px; height: 20px; transform: rotate(-8deg); }
+.zombie-hand-palm > i:nth-child(3) { left: 9px; height: 21px; transform: rotate(7deg); }
+.zombie-hand-palm > i:nth-child(4) { left: 14px; height: 16px; transform: rotate(22deg); }
+.zombie-hand-palm > b { position: absolute; left: -5px; top: 10px; width: 9px; height: 13px; border: 1px solid #638b68; border-radius: 7px; background: #83ae7c; transform: rotate(-42deg); }
+@keyframes zombie-hand-grab { 0% { opacity:0; transform: translateY(28px) rotate(-17deg) scale(.5); } 35% { opacity:1; transform: translateY(2px) rotate(7deg) scale(1.08); } 58% { transform: translateY(-4px) rotate(-5deg) scale(1); } 76% { transform: translateY(-1px) rotate(5deg) scale(1.03); } 100% { opacity:0; transform: translateY(-25px) rotate(0) scale(.9); } }
+.battle-hero-ability-passive { appearance:none; font-family:inherit; cursor:help; }
+.battle-opponent-hero-ability { appearance:none; font-family:inherit; cursor:help; }
