@@ -26,7 +26,7 @@ type Card = {
 
 type BattleCard = { id: number; media_type?: string; hand_instance_key?: string; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; burn_remaining?: number; invulnerable_active?: boolean; rebirth_available?: boolean; rebirth_event_id?: number | null; black_lantern_event_id?: number | null; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
 type PendingBattlePlay = { cardId: number; insertIndex: number; targetKind: 'ally' | 'enemy' | 'copy'; allyTargetUnitId?: string; enemyTargetUnitId?: string; copyTargetUnitId?: string; copyTargetSide?: 'ally' | 'enemy' };
-type HeroAbility = { id: string; name: string; icon: string; cost: number; mode: 'target' | 'click' | 'passive'; passive: boolean; description: string; enabled: boolean; used_this_turn: boolean; can_use: boolean };
+type HeroAbility = { id: string; name: string; icon: string; cost: number; resource?: 'charges' | 'health'; mode: 'target' | 'click' | 'passive'; passive: boolean; description: string; enabled: boolean; used_this_turn: boolean; can_use: boolean };
 type AbilityInspection = { id?: string; name: string; icon: string; cost?: number; passive?: boolean; description: string; kind?: string };
 type BattleInfo = {
   lobby_id: string;
@@ -54,6 +54,7 @@ type BattleInfo = {
   last_fatigue_damage?: { damage: number; event_id: number } | null;
   last_discharge?: { event_id: number; target?: string } | null;
   last_summon?: { event_id: number; owner_id: string; source_unit_id: string; summoned_unit_id: string; card_id: number } | null;
+  last_resistance_summon?: { event_id: number; summons: Array<{ owner_id: string; unit_id: string; card_id: number }> } | null;
   last_ally_shield?: { event_id: number; owner_id: string; target_unit_id: string } | null;
   last_hero_effects?: Array<{ event_id: number; effect: 'damage' | 'heal'; amount: number; target: 'player' | 'opponent' }>;
   last_hero_ability?: { event_id: number; source_player_id: string; target_type: 'card' | 'hero' | 'none'; target_side: 'player' | 'opponent'; target_unit_id?: string | null; ability_id?: string; effect?: string; affected_unit_ids?: string[]; revived_unit_ids?: string[]; shield_break_unit_ids?: string[]; dodge_unit_ids?: string[]; shield_broken?: boolean; dodged?: boolean; reborn?: boolean } | null;
@@ -192,6 +193,9 @@ const ABILITY_DICTIONARY = [
   { type: 'hero_explosion', name: 'Взрыв', icon: '💣', description: 'За 2 заряда наносит 1 урон всем картам противника.', timing: 'Активная способность героя. Используется нажатием на кнопку над рамкой героя, один раз за ход.' },
   { type: 'hero_black_lanterns', name: 'Чёрные фонари', icon: '🖐', description: 'Все ваши карты при получении смертельного урона имеют 50% шанс возродиться с 1 здоровьем.', timing: 'Пассивная способность героя: действует постоянно и не требует зарядов.' },
   { type: 'hero_solar_energy', name: 'Энергия солнца', icon: '☀️', description: 'За 3 заряда все ваши карты на поле получают +1 к атаке и +1 к здоровью.', timing: 'Активная способность героя. Используется нажатием на кнопку над рамкой героя, один раз за ход.' },
+  { type: 'hero_resistance', name: 'Сопротивление', icon: '🛡️', description: 'После смерти каждых 3 союзных карт призывает указанную через ID карту, если есть свободное место на поле.', timing: 'Пассивная способность героя. Счётчик смертей сохраняется на протяжении всего матча; каждая третья смерть запускает призыв.' },
+  { type: 'hero_director', name: 'Директор', icon: '🎬', description: 'Потратьте 1 здоровье героя, чтобы взять одну карту из колоды. Используется один раз за ход. Нельзя использовать при 1 здоровье или при полной руке.', timing: 'Активная способность героя. Нажмите на кнопку над рамкой героя один раз за ход; расходуется здоровье, а не заряд.' },
+  { type: 'hero_journalist', name: 'Журналист', icon: '🖋️', description: 'За 3 заряда меняет атаку и здоровье каждой карты на поле на случайные значения от 1 до 5.', timing: 'Активная способность героя. Все карты обоих игроков получают новые характеристики; здоровье становится одновременно текущим и максимальным. Один раз за ход.' },
 ];
 
 const SORTED_ABILITY_DICTIONARY = [...ABILITY_DICTIONARY].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
@@ -226,6 +230,8 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       else if (type === 'on_play_heal_hero') badge = '▶ ЛЕЧЕНИЕ ГЕРОЯ 1';
       else if (type === 'inspiration') badge = '✨';
       else if (type === 'summon') badge = `▶ ПРИЗЫВ: ${String(effect.summon_card_title || (effect.card_id ? `#${effect.card_id}` : 'НЕ НАСТРОЕН')).toLocaleUpperCase('ru-RU')}`;
+      const resistanceCardTitle = String(effect.resistance_card_title || '').trim();
+      const resistanceCardId = Number(effect.card_id || 0);
       const shortDescriptions: Record<string, string> = {
         defender: 'Противник может атаковать только карты с «Защитником», пока они есть на поле.',
         on_play_draw: 'Возьмите одну карту из колоды.',
@@ -251,6 +257,9 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         hero_explosion: 'За 2 заряда наносит 1 урон всем картам противника.',
         hero_black_lanterns: 'Ваши карты имеют 50% шанс возродиться с 1 здоровьем после смертельного урона.',
         hero_solar_energy: 'За 3 заряда ваши карты получают +1 к атаке и +1 к здоровью.',
+        hero_resistance: 'После смерти каждых 3 союзных карт призывает указанную карту, если есть свободное место.',
+        hero_director: 'Потратьте 1 здоровье героя, чтобы взять одну карту. Один раз за ход; при 1 здоровье и полной руке недоступно.',
+        hero_journalist: 'За 3 заряда каждая карта на поле получает случайные атаку и здоровье от 1 до 5.',
         fear: 'Карты противника получают −1 к атаке, пока источник Страха находится на поле.',
         poison: 'При атаке по карте противника наносит смертельный удар. Щит поглощает попадание.',
         inspiration: `Пока эта карта на поле, ваши карты получают +${inspirationAmount} к ${inspirationStatLabel}. Бонусы складываются.`,
@@ -259,7 +268,9 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         type,
         name: type === 'on_play_draw' ? 'Возьмите карту' : name,
         icon: definition?.icon || '✦',
-        description: shortDescriptions[type] || String(effect.description || definition?.description || ''),
+        description: type === 'hero_resistance' && resistanceCardId > 0
+          ? `После смерти каждых 3 союзных карт призывает ${resistanceCardTitle ? `«${resistanceCardTitle}»` : `карту #${resistanceCardId}`} (ID ${resistanceCardId}), если есть свободное место на поле.`
+          : shortDescriptions[type] || String(effect.description || definition?.description || ''),
         badge,
       };
     })
@@ -404,6 +415,7 @@ export default function App() {
   const [heroAbilityImpact, setHeroAbilityImpact] = useState<{ event_id: number; target_type: 'card' | 'hero' | 'none'; target_side: 'player' | 'opponent'; target_unit_id?: string | null } | null>(null);
   const [heroBombAnimation, setHeroBombAnimation] = useState<{ event_id: number; source_side: 'player' | 'opponent' } | null>(null);
   const [solarEnergyAnimation, setSolarEnergyAnimation] = useState<{ event_id: number; unit_ids: string[] } | null>(null);
+  const [journalistAnimation, setJournalistAnimation] = useState<{ event_id: number; unit_ids: string[]; source_side: 'player' | 'opponent' } | null>(null);
   const [destroyedCards, setDestroyedCards] = useState<Array<{ card: BattleCard; side: 'player' | 'opponent'; unitId: string }>>([]);
   const [gameResult, setGameResult] = useState<'win' | 'loss' | null>(null);
   const resultTimerStartedRef = useRef(false);
@@ -427,6 +439,7 @@ export default function App() {
   const transformEventsRef = useRef<Record<string, number>>({});
   const dischargeEventRef = useRef<number | null>(null);
   const summonEventRef = useRef<number | null>(null);
+  const resistanceSummonEventRef = useRef<number | null>(null);
   const allyShieldEventRef = useRef<number | null>(null);
   const heroEffectEventsRef = useRef<number[]>([]);
   const fatigueEventRef = useRef<number | null>(null);
@@ -1231,6 +1244,16 @@ export default function App() {
       const solarTimeout = window.setTimeout(() => setSolarEnergyAnimation((current) => current?.event_id === event.event_id ? null : current), 1050);
       return () => window.clearTimeout(solarTimeout);
     }
+    if (event.effect === 'journalist') {
+      const unitIds = event.affected_unit_ids || [];
+      setJournalistAnimation({ event_id: event.event_id, unit_ids: unitIds, source_side: event.target_side });
+      setHeroAbilityImpact({ event_id: event.event_id, target_type: 'none', target_side: event.target_side });
+      const journalistTimeout = window.setTimeout(() => {
+        setJournalistAnimation((current) => current?.event_id === event.event_id ? null : current);
+        setHeroAbilityImpact((current) => current?.event_id === event.event_id ? null : current);
+      }, 3000);
+      return () => window.clearTimeout(journalistTimeout);
+    }
     const timeout = window.setTimeout(() => setHeroAbilityImpact((current) => current?.event_id === event.event_id ? null : current), 760);
     return () => window.clearTimeout(timeout);
   }, [battleInfo?.last_hero_ability?.event_id]);
@@ -1313,10 +1336,21 @@ export default function App() {
     const event = battleInfo?.last_summon;
     if (!event?.event_id || view !== 'battle' || summonEventRef.current === event.event_id) return;
     summonEventRef.current = event.event_id;
-    setSummonedUnitIds([event.summoned_unit_id]);
+    setSummonedUnitIds((current) => Array.from(new Set([...current, event.summoned_unit_id])));
     const timer = window.setTimeout(() => setSummonedUnitIds((current) => current.filter((id) => id !== event.summoned_unit_id)), 1350);
     return () => window.clearTimeout(timer);
   }, [battleInfo?.last_summon?.event_id, view]);
+
+  useEffect(() => {
+    const event = battleInfo?.last_resistance_summon;
+    if (!event?.event_id || view !== 'battle' || resistanceSummonEventRef.current === event.event_id) return;
+    resistanceSummonEventRef.current = event.event_id;
+    const unitIds = (event.summons || []).map((item) => item.unit_id).filter(Boolean);
+    if (!unitIds.length) return;
+    setSummonedUnitIds((current) => Array.from(new Set([...current, ...unitIds])));
+    const timer = window.setTimeout(() => setSummonedUnitIds((current) => current.filter((id) => !unitIds.includes(id))), 1500);
+    return () => window.clearTimeout(timer);
+  }, [battleInfo?.last_resistance_summon?.event_id, view]);
 
   useEffect(() => {
     const event = battleInfo?.last_ally_shield;
@@ -1730,7 +1764,7 @@ export default function App() {
                 <div className="hero-card-health">♥ {card.hero_health ?? 20} здоровья</div>
                 {getCardAbilityDescriptions(card.effects).filter((ability) => ability.type.startsWith('hero_')).map((ability) => (
                   <div className="hero-base-ability hero-limited-ability" key={`${card.id}-${ability.type}`}>
-                    <div className="hero-base-ability-heading"><span>{ability.icon}</span><b>{ability.name.toLocaleUpperCase('ru-RU')}</b><small>{ability.type === 'hero_black_lanterns' ? 'ПАССИВНАЯ' : `АКТИВНАЯ · ${ability.type === 'hero_explosion' ? '2' : '3'} ⚡`}</small></div>
+                    <div className="hero-base-ability-heading"><span>{ability.icon}</span><b>{ability.name.toLocaleUpperCase('ru-RU')}</b><small>{ability.type === 'hero_black_lanterns' || ability.type === 'hero_resistance' ? 'ПАССИВНАЯ' : ability.type === 'hero_director' ? 'АКТИВНАЯ · 1 ♥' : `АКТИВНАЯ · ${ability.type === 'hero_explosion' ? '2' : '3'} ⚡`}</small></div>
                     <p>{ability.description}</p>
                   </div>
                 ))}
@@ -1752,12 +1786,26 @@ export default function App() {
           {battleInfo.is_spectator && <div className="battle-spectator-banner">◉ НАБЛЮДАТЕЛЬ · ХОД: {battleInfo.turn_player_name}</div>}
           {isDesktopClient && <button type="button" className="battle-fullscreen-button battle-fullscreen-desktop-only" onClick={() => void toggleBattleFullscreen()}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>}
           <div className="battle-board">
+            {journalistAnimation && <div key={journalistAnimation.event_id} className={`battle-journalist-animation journalist-from-${journalistAnimation.source_side}`} aria-hidden="true">
+              <div className="journalist-magic-wash" />
+              <svg className="journalist-ink-trail" viewBox="0 0 1000 560" preserveAspectRatio="none">
+                <path className="journalist-ink-shadow" d="M72 362 C154 246 216 445 312 345 S453 238 526 327 S682 438 758 326 S874 242 938 294" />
+                <path className="journalist-ink-line" d="M72 362 C154 246 216 445 312 345 S453 238 526 327 S682 438 758 326 S874 242 938 294" />
+                <path className="journalist-ink-flick" d="M238 357 Q280 276 326 307 M590 351 Q632 284 677 312 M816 328 Q854 275 900 288" />
+                <circle className="journalist-ink-drop drop-one" cx="315" cy="345" r="7" />
+                <circle className="journalist-ink-drop drop-two" cx="682" cy="438" r="5" />
+                <circle className="journalist-ink-drop drop-three" cx="868" cy="275" r="6" />
+              </svg>
+              <img className="journalist-ink-pot" src="/hero-abilities/journalist-ink-pot.svg" alt="" />
+              <img className="journalist-quill" src="/hero-abilities/journalist-quill.png" alt="" />
+              <div className="journalist-effect-caption">ПЕРО ПЕРЕПИСЫВАЕТ СУДЬБУ</div>
+            </div>}
             {heroBombAnimation && <div key={heroBombAnimation.event_id} className={`battle-hero-bomb-flight from-${heroBombAnimation.source_side}`} aria-hidden="true"><span>💣</span><i /></div>}
             {heroBombAnimation && <div key={`blast-${heroBombAnimation.event_id}`} className={`battle-hero-bomb-blast at-${heroBombAnimation.source_side === 'player' ? 'opponent' : 'player'}`} aria-hidden="true"><i /><b>💥</b></div>}
             <div className="battle-half opponent-half">
               <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${heroAbilityTarget?.type === 'hero' || (heroAbilityImpact?.target_type === 'hero' && heroAbilityImpact.target_side === 'opponent') ? ' hero-ability-target-active' : ''}${heroAbilityImpact?.target_type === 'hero' && heroAbilityImpact.target_side === 'opponent' ? ' battle-hero-ability-hit' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
                 {battleInfo.opponent.hero_abilities?.length ? <div className="battle-opponent-hero-abilities">
-                  {battleInfo.opponent.hero_abilities.map((ability) => <button type="button" className={`battle-opponent-hero-ability${ability.can_use ? ' is-ready' : ''}${ability.used_this_turn ? ' is-used' : ''}${ability.passive ? ' is-passive' : ''}`} key={ability.id} title="Удерживайте, чтобы прочитать описание" onPointerDown={() => beginHeroAbilityInspection(ability)} onPointerUp={endHeroAbilityInspection} onPointerLeave={endHeroAbilityInspection} onPointerCancel={endHeroAbilityInspection} onContextMenu={(event) => event.preventDefault()}><span>{ability.icon}</span><b>{ability.name}</b>{!ability.passive && <small>{ability.cost} ⚡</small>}</button>)}
+                  {battleInfo.opponent.hero_abilities.map((ability) => <button type="button" className={`battle-opponent-hero-ability${ability.can_use ? ' is-ready' : ''}${ability.used_this_turn ? ' is-used' : ''}${ability.passive ? ' is-passive' : ''}`} key={ability.id} title="Удерживайте, чтобы прочитать описание" onPointerDown={() => beginHeroAbilityInspection(ability)} onPointerUp={endHeroAbilityInspection} onPointerLeave={endHeroAbilityInspection} onPointerCancel={endHeroAbilityInspection} onContextMenu={(event) => event.preventDefault()}><span>{ability.icon}</span><b>{ability.name}</b>{!ability.passive && <small>{ability.resource === 'health' ? '1 ♥' : `${ability.cost} ⚡`}</small>}</button>)}
                 </div> : battleInfo.opponent.hero_ability?.enabled && <span className={`battle-opponent-hero-ability${battleInfo.opponent.hero_ability.can_use ? ' is-ready' : ''}${battleInfo.opponent.hero_ability.used_this_turn ? ' is-used' : ''}`} title="Способность героя противника: Выстрел"><span>🎯</span><b>Выстрел</b><small>1 ⚡</small></span>}
                 {opponentHeroEffect && <span key={opponentHeroEffect.event_id} className={`battle-hero-effect-fx ${opponentHeroEffect.effect === 'damage' ? 'hero-effect-damage' : 'hero-effect-heal'}`}>{opponentHeroEffect.effect === 'damage' ? `−${opponentHeroEffect.amount}` : `+${opponentHeroEffect.amount}`}</span>}
                 <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <CardMedia src={battleInfo.opponent.photo_url} mediaType={battleInfo.opponent.photo_media_type} alt="Аватар противника" draggable={false} /> : <span>♜</span>}</div>
@@ -1768,7 +1816,7 @@ export default function App() {
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
-                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${solarEnergyAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-solar-boost' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}${heroAbilityTarget?.type === 'card' && heroAbilityTarget.unitId === card.unit_instance_id ? ' hero-ability-target-active' : ''}${heroAbilityImpact?.target_type === 'card' && heroAbilityImpact.target_side === 'opponent' && heroAbilityImpact.target_unit_id === card.unit_instance_id ? ' battle-hero-ability-hit' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true; fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Нажмите, чтобы рассмотреть ${card.title}`}>
+                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${solarEnergyAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-solar-boost' : ''}${journalistAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-journalist-reroll' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}${heroAbilityTarget?.type === 'card' && heroAbilityTarget.unitId === card.unit_instance_id ? ' hero-ability-target-active' : ''}${heroAbilityImpact?.target_type === 'card' && heroAbilityImpact.target_side === 'opponent' && heroAbilityImpact.target_unit_id === card.unit_instance_id ? ' battle-hero-ability-hit' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true; fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Нажмите, чтобы рассмотреть ${card.title}`}>
                   <div className="battle-card-art"><CardMedia src={card.image_url} mediaType={card.media_type} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}{card.black_lantern_event_id && <span key={card.black_lantern_event_id} className="battle-black-lantern-hand" aria-label="Возрождение Чёрных фонарей"><i className="zombie-hand-palm"><i/><i/><i/><i/><b/></i></span>}</div>
                   <div className="battle-card-abilities">{getBattlefieldPassiveAbilityLabels(card).map((ability) => <span className={`battle-permanent-ability-label type-${ability.type}`} key={`${card.unit_instance_id || card.id}-${ability.type}`} title={ability.name}><b>{ability.icon}</b>{ability.name}</span>)}</div>
                 </article>)}
@@ -1801,7 +1849,7 @@ export default function App() {
                   <button type="button" className="battle-hero-ability-passive" key={ability.id} title="Удерживайте, чтобы прочитать описание" onPointerDown={() => beginHeroAbilityInspection(ability)} onPointerUp={endHeroAbilityInspection} onPointerLeave={endHeroAbilityInspection} onPointerCancel={endHeroAbilityInspection} onContextMenu={(event) => event.preventDefault()}><b>{ability.icon}</b><span>{ability.name}</span></button>
                 ) : (
                   <button type="button" className={`battle-hero-ability-button hero-ability-click-button${ability.can_use && !heroAbilitySubmitting ? ' is-ready' : ''}${ability.used_this_turn ? ' is-used' : ''}`} key={ability.id} disabled={heroAbilitySubmitting || battleInfo.is_spectator} onPointerDown={() => beginHeroAbilityInspection(ability)} onPointerUp={endHeroAbilityInspection} onPointerLeave={endHeroAbilityInspection} onPointerCancel={endHeroAbilityInspection} onClick={() => { if (!heroAbilityInspectTriggeredRef.current && ability.can_use && battleInfo.is_my_turn) void submitClickHeroAbility(ability.id); heroAbilityInspectTriggeredRef.current = false; }} onContextMenu={(event) => event.preventDefault()} title="Нажмите, чтобы использовать; удерживайте, чтобы прочитать описание">
-                    <span className="hero-ability-icon">{ability.icon}</span><b>{ability.name}</b><span className="hero-ability-cost">{ability.cost} ⚡</span>
+                    <span className="hero-ability-icon">{ability.icon}</span><b>{ability.name}</b><span className="hero-ability-cost">{ability.resource === 'health' ? '1 ♥' : `${ability.cost} ⚡`}</span>
                   </button>
                 ))}
               </div>}
@@ -1811,7 +1859,7 @@ export default function App() {
                 <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.player.name) } as CSSProperties}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong>{battleInfo.player.max_health ? <small>/{battleInfo.player.max_health}</small> : null}</span></div>
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
-                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${solarEnergyAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-solar-boost' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}${heroAbilityImpact?.target_type === 'card' && heroAbilityImpact.target_side === 'player' && heroAbilityImpact.target_unit_id === card.unit_instance_id ? ' battle-hero-ability-hit' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true; const canAttack = Boolean(!battleInfo.is_spectator && battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Нажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
+                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${solarEnergyAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-solar-boost' : ''}${journalistAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-journalist-reroll' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}${heroAbilityImpact?.target_type === 'card' && heroAbilityImpact.target_side === 'player' && heroAbilityImpact.target_unit_id === card.unit_instance_id ? ' battle-hero-ability-hit' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true; const canAttack = Boolean(!battleInfo.is_spectator && battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Нажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
                   <div className="battle-card-art"><CardMedia src={card.image_url} mediaType={card.media_type} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}{card.black_lantern_event_id && <span key={card.black_lantern_event_id} className="battle-black-lantern-hand" aria-label="Возрождение Чёрных фонарей"><i className="zombie-hand-palm"><i/><i/><i/><i/><b/></i></span>}</div>
                   <div className="battle-card-abilities">{getBattlefieldPassiveAbilityLabels(card).map((ability) => <span className={`battle-permanent-ability-label type-${ability.type}`} key={`${card.unit_instance_id || card.id}-${ability.type}`} title={ability.name}><b>{ability.icon}</b>{ability.name}</span>)}</div>
                 </article>)}
@@ -1822,7 +1870,7 @@ export default function App() {
                 <div className={`battle-hand-cards${battleInfo.is_spectator ? ' battle-spectator-hand' : ''}`}>
                   {battleInfo.is_spectator ? Array.from({ length: Math.min(5, battleInfo.player_hand_count || 0) }, (_, index) => <div className="battle-card-back spectator-card-back" key={index}><span>✦</span></div>) : battleInfo.hand.map((card, index) => <article
                     className={`battle-hand-card${getRarityFrameClass(card.rarity)}${drawnHandKeys.includes(getHandInstanceKey(card, index)) ? ' battle-card-draw-in' : ''}${draggingHandKey === getHandInstanceKey(card, index) ? ' is-being-dragged' : ''}`} key={getHandInstanceKey(card, index)}
-                    style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(calc(30% + 14px)) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
+                    style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(calc(50% + 14px)) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
                     onPointerDown={(event) => {
                       const needsSummonSlot = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'summon') || false;
                       const canPlay = battleInfo.game_started && battleInfo.is_my_turn && battleInfo.charges >= card.value && battleInfo.played_cards.length + (needsSummonSlot ? 2 : 1) <= 5 && !playingCard && !pendingPlay;
@@ -1975,7 +2023,7 @@ export default function App() {
                         const definition = ABILITY_DICTIONARY.find((item) => item.type === ability.type);
                         const descriptionParts = [
                           definition?.description || ability.description,
-                          (ability.type === 'inspiration' || ability.type === 'summon') ? ability.description : '',
+                          (ability.type === 'inspiration' || ability.type === 'summon' || ability.type === 'hero_resistance') ? ability.description : '',
                           definition?.timing,
                         ].filter((part, index, parts) => Boolean(part) && parts.indexOf(part) === index);
                         beginHeroAbilityInspection({

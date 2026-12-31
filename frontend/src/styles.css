@@ -4090,18 +4090,15 @@ h1, h2, p { margin-top: 0; }
 .hero-ability-inspection-tooltip p { margin: 11px 0 0; color: #e0eaf4; font-size: 12px; line-height: 1.5; }
 @keyframes hero-ability-tooltip-in { from { opacity: 0; transform: translate(-50%, -47%) scale(.98); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
 
-/* Battlefield spacing: move both lanes another ~20% of card height inward. */
-.battle-screen {
-  --battle-lane-extra-inset: clamp(18px, 1.9vw, 28px);
-}
+/* Latest battlefield refinements: compact combat lanes and a lower hand fan. */
 .battle-played-lane {
   transform-origin: center center !important;
 }
 .opponent-played-lane {
-  transform: translate(-50%, calc(clamp(16px, 3vh, 22px) + var(--battle-lane-extra-inset))) scale(.8) !important;
+  transform: translate(-50%, clamp(16px, 3vh, 22px)) scale(.8) !important;
 }
 .player-played-lane {
-  transform: translate(-50%, calc((clamp(16px, 3vh, 22px) + var(--battle-lane-extra-inset)) * -1)) scale(.8) !important;
+  transform: translate(-50%, calc(clamp(16px, 3vh, 22px) * -1)) scale(.8) !important;
 }
 
 /* Opponent ability names use the same natural capitalization as the player's. */
@@ -4143,13 +4140,225 @@ h1, h2, p { margin-top: 0; }
 }
 
 @media (max-width: 700px) {
-  .battle-screen {
-    --battle-lane-extra-inset: clamp(14px, 4vw, 22px);
-  }
   .opponent-played-lane {
-    transform: translate(-50%, calc(16px + var(--battle-lane-extra-inset))) scale(.8) !important;
+    transform: translate(-50%, 16px) scale(.8) !important;
   }
   .player-played-lane {
-    transform: translate(-50%, calc((16px + var(--battle-lane-extra-inset)) * -1)) scale(.8) !important;
+    transform: translate(-50%, -16px) scale(.8) !important;
   }
+}
+
+/* Hero ability: Journalist — a three-second photoreal quill-and-ink rewrite across the whole battlefield. */
+.battle-journalist-animation {
+  position: absolute;
+  inset: 0;
+  z-index: 76;
+  overflow: hidden;
+  pointer-events: none;
+  isolation: isolate;
+}
+.journalist-magic-wash {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse at 48% 55%, rgba(116, 87, 190, .23), transparent 58%),
+    linear-gradient(90deg, rgba(7, 9, 21, .08), rgba(20, 10, 39, .16), rgba(8, 10, 25, .08));
+  animation: journalist-wash-in 3s ease-out both;
+}
+.journalist-ink-trail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.journalist-ink-shadow,
+.journalist-ink-line,
+.journalist-ink-flick {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1500;
+  stroke-dashoffset: 1500;
+}
+.journalist-ink-shadow {
+  stroke: rgba(15, 8, 32, .94);
+  stroke-width: 17;
+  filter: drop-shadow(0 4px 5px rgba(0,0,0,.68));
+  animation: journalist-write-shadow 3s cubic-bezier(.36,.04,.22,1) both;
+}
+.journalist-ink-line {
+  stroke: #6650a5;
+  stroke-width: 7;
+  filter: drop-shadow(0 0 7px rgba(153, 125, 255, .92)) drop-shadow(0 0 18px rgba(90, 62, 184, .72));
+  animation: journalist-write-line 3s cubic-bezier(.36,.04,.22,1) both;
+}
+.journalist-ink-flick {
+  stroke: rgba(190, 171, 255, .95);
+  stroke-width: 3;
+  stroke-dasharray: 300;
+  stroke-dashoffset: 300;
+  filter: drop-shadow(0 0 6px rgba(157, 125, 255, .95));
+  animation: journalist-write-flick 3s ease-out both;
+}
+.journalist-ink-drop {
+  fill: #30214f;
+  stroke: rgba(209, 195, 255, .75);
+  stroke-width: 2;
+  opacity: 0;
+  filter: drop-shadow(0 0 7px rgba(146, 111, 255, .85));
+  transform-origin: center;
+  animation: journalist-ink-splatter 3s ease-out both;
+}
+.journalist-ink-drop.drop-two { animation-delay: .34s; }
+.journalist-ink-drop.drop-three { animation-delay: .62s; }
+.journalist-ink-pot {
+  position: absolute;
+  z-index: 5;
+  left: clamp(8%, 14vw, 18%);
+  bottom: clamp(16%, 21vh, 29%);
+  width: clamp(68px, 10vh, 112px);
+  height: auto;
+  opacity: 0;
+  transform-origin: 50% 90%;
+  filter: drop-shadow(0 9px 11px rgba(0,0,0,.7)) drop-shadow(0 0 12px rgba(130, 102, 210, .48));
+  animation: journalist-pot-appearance 3s ease-out both;
+}
+.journalist-quill {
+  position: absolute;
+  z-index: 7;
+  left: 4%;
+  bottom: 11%;
+  width: clamp(230px, 34vw, 470px);
+  height: auto;
+  opacity: 0;
+  transform-origin: 7% 91%;
+  filter: drop-shadow(0 8px 10px rgba(0,0,0,.62)) drop-shadow(0 0 11px rgba(184, 159, 255, .28));
+  animation: journalist-quill-write 3s cubic-bezier(.22,.62,.22,1) both;
+}
+.journalist-effect-caption {
+  position: absolute;
+  z-index: 9;
+  top: 46%;
+  left: 50%;
+  width: max-content;
+  max-width: 85%;
+  padding: 8px 17px;
+  border: 1px solid rgba(197, 174, 255, .58);
+  border-radius: 999px;
+  color: #f0e9ff;
+  background: linear-gradient(110deg, rgba(23, 16, 44, .88), rgba(57, 39, 93, .8), rgba(20, 14, 38, .88));
+  box-shadow: 0 0 22px rgba(133, 100, 220, .45), inset 0 1px rgba(255,255,255,.18);
+  font-size: clamp(9px, 1.3vh, 14px);
+  font-weight: 900;
+  letter-spacing: .13em;
+  opacity: 0;
+  transform: translate(-50%, 10px) scale(.9);
+  animation: journalist-caption 3s ease-out both;
+}
+.battle-journalist-reroll { position: relative; }
+.battle-journalist-reroll::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  z-index: 8;
+  border: 1px solid rgba(200, 178, 255, .9);
+  border-radius: 7px;
+  box-shadow: 0 0 12px rgba(139, 103, 226, .9), inset 0 0 14px rgba(139, 103, 226, .32);
+  opacity: 0;
+  pointer-events: none;
+  animation: journalist-card-frame 3s ease-out both;
+}
+.battle-journalist-reroll .battle-card-badge { animation: journalist-stat-rewrite 3s ease-out both; }
+@keyframes journalist-wash-in {
+  0%, 12% { opacity: 0; }
+  27%, 74% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes journalist-write-shadow {
+  0%, 19% { stroke-dashoffset: 1500; opacity: 0; }
+  24% { opacity: .84; }
+  86% { stroke-dashoffset: 0; opacity: .84; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes journalist-write-line {
+  0%, 21% { stroke-dashoffset: 1500; opacity: 0; }
+  28% { opacity: 1; }
+  88% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes journalist-write-flick {
+  0%, 33% { stroke-dashoffset: 300; opacity: 0; }
+  48% { opacity: 1; }
+  85% { stroke-dashoffset: 0; opacity: .9; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes journalist-ink-splatter {
+  0%, 27% { opacity: 0; transform: scale(.2); }
+  43% { opacity: .9; transform: scale(1.15); }
+  76% { opacity: .8; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.3); }
+}
+@keyframes journalist-pot-appearance {
+  0%, 3% { opacity: 0; transform: translateY(28px) scale(.7) rotate(-8deg); }
+  13% { opacity: 1; transform: translateY(0) scale(1) rotate(0); }
+  72% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(8px) scale(.94); }
+}
+@keyframes journalist-quill-write {
+  0% { opacity: 0; transform: translate(-8vw, 5vh) rotate(-12deg) scale(.76); }
+  7% { opacity: 1; }
+  15% { opacity: 1; transform: translate(3vw, 2vh) rotate(-3deg) scale(.9); }
+  23% { opacity: 1; transform: translate(10vw, -2vh) rotate(3deg) scale(.92); }
+  63% { opacity: 1; transform: translate(45vw, -10vh) rotate(13deg) scale(.9); }
+  88% { opacity: .92; transform: translate(68vw, -17vh) rotate(22deg) scale(.82); }
+  100% { opacity: 0; transform: translate(86vw, -23vh) rotate(30deg) scale(.72); }
+}
+@keyframes journalist-caption {
+  0%, 27% { opacity: 0; transform: translate(-50%, 10px) scale(.9); }
+  38%, 75% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -5px) scale(.97); }
+}
+@keyframes journalist-card-frame {
+  0%, 22% { opacity: 0; }
+  38%, 74% { opacity: .95; }
+  100% { opacity: 0; }
+}
+@keyframes journalist-stat-rewrite {
+  0%, 28% { opacity: .58; filter: blur(2px) brightness(1.4); }
+  52% { opacity: 1; filter: blur(0) brightness(1.8); }
+  76% { filter: brightness(1.25); }
+  100% { opacity: 1; filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .battle-journalist-animation,
+  .battle-journalist-reroll::after,
+  .battle-journalist-reroll .battle-card-badge { animation: none !important; }
+  .journalist-ink-shadow, .journalist-ink-line, .journalist-ink-flick,
+  .journalist-ink-drop, .journalist-ink-pot, .journalist-quill, .journalist-effect-caption { display: none !important; }
+}
+.journalist-from-opponent .journalist-ink-trail { transform: scaleX(-1); }
+.journalist-from-opponent .journalist-ink-pot {
+  left: auto;
+  right: clamp(8%, 14vw, 18%);
+  top: clamp(16%, 21vh, 29%);
+  bottom: auto;
+}
+.journalist-from-opponent .journalist-quill {
+  left: auto;
+  right: 4%;
+  top: 11%;
+  bottom: auto;
+  transform-origin: 93% 9%;
+  animation-name: journalist-quill-write-opponent;
+}
+@keyframes journalist-quill-write-opponent {
+  0% { opacity: 0; transform: translate(8vw, -5vh) rotate(12deg) scale(.76); }
+  7% { opacity: 1; }
+  15% { opacity: 1; transform: translate(-3vw, -2vh) rotate(3deg) scale(.9); }
+  23% { opacity: 1; transform: translate(-10vw, 2vh) rotate(-3deg) scale(.92); }
+  63% { opacity: 1; transform: translate(-45vw, 10vh) rotate(-13deg) scale(.9); }
+  88% { opacity: .92; transform: translate(-68vw, 17vh) rotate(-22deg) scale(.82); }
+  100% { opacity: 0; transform: translate(-86vw, 23vh) rotate(-30deg) scale(.72); }
 }
