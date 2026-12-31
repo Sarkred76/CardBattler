@@ -3938,7 +3938,7 @@ h1, h2, p { margin-top: 0; }
   line-height: 1;
   pointer-events: none;
   filter: drop-shadow(0 0 5px rgba(117, 255, 168, .78)) drop-shadow(0 2px 3px rgba(0,0,0,.85));
-  animation: black-lantern-hand-rise 1.25s cubic-bezier(.18,.72,.28,1) both;
+  animation: black-lantern-hand-rise 2.25s cubic-bezier(.18,.72,.28,1) both;
 }
 @keyframes black-lantern-hand-rise {
   0% { opacity: 0; transform: translate(-50%, 12px) scale(.45) rotate(-18deg); }
@@ -3973,7 +3973,7 @@ h1, h2, p { margin-top: 0; }
 
 /* A custom undead hand rises from the card instead of an emoji. */
 .battle-black-lantern-hand { width: 35px; height: 53px; bottom: -7%; display: grid; place-items: end center; }
-.zombie-hand-palm { position: relative; display: block; width: 19px; height: 25px; margin-bottom: 0; border: 1.5px solid #6f9c72; border-radius: 48% 48% 35% 35%; background: linear-gradient(110deg,#b2d49a 0%,#6f9d70 55%,#355b49 100%); box-shadow: inset -4px -3px 5px rgba(0,0,0,.35), 0 0 9px rgba(121,255,163,.45); animation: zombie-hand-grab 1.3s cubic-bezier(.18,.72,.28,1) both; }
+.zombie-hand-palm { position: relative; display: block; width: 19px; height: 25px; margin-bottom: 0; border: 1.5px solid #6f9c72; border-radius: 48% 48% 35% 35%; background: linear-gradient(110deg,#b2d49a 0%,#6f9d70 55%,#355b49 100%); box-shadow: inset -4px -3px 5px rgba(0,0,0,.35), 0 0 9px rgba(121,255,163,.45); animation: zombie-hand-grab 2.3s cubic-bezier(.18,.72,.28,1) both; }
 .zombie-hand-palm > i { position: absolute; bottom: 17px; width: 5px; height: 19px; border: 1px solid #638b68; border-radius: 5px 5px 2px 2px; background: linear-gradient(90deg,#c1dba4,#638d69); transform-origin: bottom center; }
 .zombie-hand-palm > i:nth-child(1) { left: 0; height: 14px; transform: rotate(-24deg); }
 .zombie-hand-palm > i:nth-child(2) { left: 4px; height: 20px; transform: rotate(-8deg); }
@@ -3983,3 +3983,109 @@ h1, h2, p { margin-top: 0; }
 @keyframes zombie-hand-grab { 0% { opacity:0; transform: translateY(28px) rotate(-17deg) scale(.5); } 35% { opacity:1; transform: translateY(2px) rotate(7deg) scale(1.08); } 58% { transform: translateY(-4px) rotate(-5deg) scale(1); } 76% { transform: translateY(-1px) rotate(5deg) scale(1.03); } 100% { opacity:0; transform: translateY(-25px) rotate(0) scale(.9); } }
 .battle-hero-ability-passive { appearance:none; font-family:inherit; cursor:help; }
 .battle-opponent-hero-ability { appearance:none; font-family:inherit; cursor:help; }
+
+
+/* Battle HUD: hero ability frames are as wide as the matching hero panel. */
+.battle-screen { --battle-hero-frame-width: clamp(114px, 11vw, 136px); }
+.battle-opponent-hero,
+.battle-player-hero {
+  width: var(--battle-hero-frame-width) !important;
+  max-width: var(--battle-hero-frame-width) !important;
+}
+.battle-opponent-hero {
+  overflow: visible !important;
+  z-index: 30 !important;
+}
+.battle-opponent-hero-abilities {
+  position: absolute !important;
+  top: calc(100% + 5px) !important;
+  left: 0 !important;
+  right: auto !important;
+  z-index: 45 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 4px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  pointer-events: none !important;
+}
+.battle-opponent-hero-abilities .battle-opponent-hero-ability {
+  position: relative !important;
+  top: auto !important;
+  right: auto !important;
+  display: flex !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-height: 23px !important;
+  padding: 4px 6px !important;
+  white-space: normal !important;
+  line-height: 1.15 !important;
+  pointer-events: auto !important;
+}
+.player-hero-ability-stack {
+  width: var(--battle-hero-frame-width) !important;
+  max-width: var(--battle-hero-frame-width) !important;
+  align-items: stretch !important;
+}
+.player-hero-ability-stack .battle-hero-ability-button,
+.player-hero-ability-stack .battle-hero-ability-passive,
+.battle-player-hero-half > .battle-hero-ability-button {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  min-width: 100% !important;
+  max-width: 100% !important;
+}
+.battle-hero-ability-button {
+  width: var(--battle-hero-frame-width) !important;
+}
+.battle-hero-ability-passive {
+  justify-content: center !important;
+  min-height: 27px !important;
+  padding: 4px 6px !important;
+}
+
+/* A battlefield card preview is a persistent modal, dismissed only with its X. */
+.battle-card-inspection-backdrop {
+  z-index: 1250 !important;
+  pointer-events: auto !important;
+  cursor: default;
+}
+.battle-card-inspection {
+  pointer-events: auto !important;
+  cursor: default;
+}
+.battle-card-inspection .card-modal-close {
+  position: absolute !important;
+  top: 8px !important;
+  right: 8px !important;
+  z-index: 8 !important;
+  pointer-events: auto !important;
+}
+
+/* A held hero ability shows a temporary description; releasing the pointer hides it. */
+.hero-ability-inspection-tooltip {
+  position: absolute;
+  z-index: 220;
+  left: 50%;
+  top: 50%;
+  width: min(340px, 78vw);
+  box-sizing: border-box;
+  padding: 16px 18px 14px;
+  border: 1px solid rgba(135,196,235,.72);
+  border-radius: 14px;
+  color: #edf6ff;
+  text-align: center;
+  background: linear-gradient(145deg, rgba(28,48,68,.98), rgba(9,18,30,.98));
+  box-shadow: 0 16px 48px rgba(0,0,0,.62), inset 0 1px rgba(255,255,255,.12);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  animation: hero-ability-tooltip-in .12s ease-out both;
+}
+.hero-ability-inspection-tooltip .hero-ability-inspection-icon { font-size: 30px; line-height: 1.2; }
+.hero-ability-inspection-tooltip h3 { margin: 7px 0 4px; font-size: 16px; }
+.hero-ability-inspection-tooltip .hero-ability-inspection-kind { color: #9dc8e9; font-size: 9px; font-weight: 900; letter-spacing: .08em; }
+.hero-ability-inspection-tooltip p { margin: 11px 0 0; color: #e0eaf4; font-size: 12px; line-height: 1.5; }
+@keyframes hero-ability-tooltip-in { from { opacity: 0; transform: translate(-50%, -47%) scale(.98); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
