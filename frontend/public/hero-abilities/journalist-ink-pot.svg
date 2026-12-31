@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 360">
+ <defs>
+  <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e4edf4" stop-opacity=".72"/><stop offset=".18" stop-color="#31465b" stop-opacity=".92"/><stop offset=".52" stop-color="#080f1c" stop-opacity=".98"/><stop offset=".78" stop-color="#53657b" stop-opacity=".92"/><stop offset="1" stop-color="#101826"/></linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff0bf"/><stop offset=".2" stop-color="#c99a4e"/><stop offset=".48" stop-color="#5e3b1a"/><stop offset=".73" stop-color="#e0b46a"/><stop offset="1" stop-color="#583515"/></linearGradient>
+  <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#b5a5ef"/><stop offset=".35" stop-color="#4d347e"/><stop offset="1" stop-color="#0a0b22"/></linearGradient>
+  <radialGradient id="shine" cx=".25" cy=".18" r=".8"><stop stop-color="#fff" stop-opacity=".8"/><stop offset=".34" stop-color="#b9d1e5" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <filter id="shadow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7"/></filter>
+ </defs>
+ <ellipse cx="181" cy="320" rx="115" ry="19" fill="#000" opacity=".55" filter="url(#shadow)"/>
+ <path d="M91 125 Q90 109 111 101 L249 101 Q270 109 269 125 L251 275 Q246 302 218 307 L142 307 Q114 302 109 275Z" fill="url(#glass)" stroke="#1b2532" stroke-width="6"/>
+ <path d="M108 135 Q180 153 252 135 L237 267 Q234 286 214 289 L146 289 Q126 286 123 267Z" fill="url(#ink)" opacity=".9"/>
+ <path d="M110 139 Q180 155 250 139" fill="none" stroke="#d7c8ff" stroke-opacity=".6" stroke-width="4"/>
+ <path d="M126 152 L140 267 Q143 280 153 282" fill="none" stroke="#e8f4ff" stroke-opacity=".62" stroke-width="8" stroke-linecap="round"/>
+ <path d="M241 153 L230 263" fill="none" stroke="#9ab4cb" stroke-opacity=".38" stroke-width="5" stroke-linecap="round"/>
+ <path d="M83 112 Q180 82 277 112 L267 142 Q180 164 93 142Z" fill="url(#gold)" stroke="#392512" stroke-width="5"/>
+ <ellipse cx="180" cy="113" rx="97" ry="27" fill="#080d16" stroke="url(#gold)" stroke-width="9"/>
+ <ellipse cx="180" cy="111" rx="80" ry="16" fill="#17122a" stroke="#d5b16b" stroke-width="3"/>
+ <path d="M115 96 Q180 78 245 96" fill="none" stroke="#fff2c8" stroke-opacity=".8" stroke-width="4"/>
+ <path d="M118 177 Q108 217 124 259" fill="none" stroke="url(#shine)" stroke-width="20" opacity=".65"/>
+ <path d="M144 211 Q180 226 217 211" fill="none" stroke="#bca9f7" stroke-opacity=".24" stroke-width="3"/>
+ <path d="M118 273 Q180 293 242 273" fill="none" stroke="url(#gold)" stroke-width="8" opacity=".85"/>
+ <path d="M125 292 Q180 315 235 292" fill="none" stroke="#dcb46b" stroke-width="5" opacity=".8"/>
+ <circle cx="180" cy="113" r="6" fill="#d5b16b"/>
+ <path d="M98 169 l-16 29 18 2 M262 169 l16 29 -18 2" fill="none" stroke="#d8b16b" stroke-width="4" opacity=".65"/>
+ <path d="M142 185 q38 17 76 0" fill="none" stroke="#c8b7f4" stroke-opacity=".25" stroke-width="2"/>
+</svg>
