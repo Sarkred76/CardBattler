@@ -4089,3 +4089,61 @@ h1, h2, p { margin-top: 0; }
 .hero-ability-inspection-tooltip .hero-ability-inspection-kind { color: #9dc8e9; font-size: 9px; font-weight: 900; letter-spacing: .08em; }
 .hero-ability-inspection-tooltip p { margin: 11px 0 0; color: #e0eaf4; font-size: 12px; line-height: 1.5; }
 @keyframes hero-ability-tooltip-in { from { opacity: 0; transform: translate(-50%, -47%) scale(.98); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+
+/* Latest battlefield refinements: compact combat lanes and a lower hand fan. */
+.battle-played-lane {
+  transform-origin: center center !important;
+}
+.opponent-played-lane {
+  transform: translate(-50%, clamp(16px, 3vh, 22px)) scale(.8) !important;
+}
+.player-played-lane {
+  transform: translate(-50%, calc(clamp(16px, 3vh, 22px) * -1)) scale(.8) !important;
+}
+
+/* Opponent ability names use the same natural capitalization as the player's. */
+.battle-opponent-hero-ability > b {
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  font-size: 7px !important;
+  line-height: 1.15 !important;
+}
+.battle-hero-ability-button,
+.battle-hero-ability-button > b {
+  text-transform: none !important;
+  letter-spacing: .02em !important;
+}
+
+/* Card abilities in the battle preview support press-and-hold inspection. */
+.battle-card-inspection .card-modal-ability-row.battle-card-ability-inspect {
+  appearance: none;
+  -webkit-appearance: none;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: help;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+}
+.battle-card-inspection .card-modal-ability-row.battle-card-ability-inspect:active {
+  filter: brightness(1.18);
+}
+
+/* The shared ability tooltip must sit above the persistent card preview. */
+.hero-ability-inspection-tooltip {
+  position: fixed !important;
+  z-index: 1305 !important;
+  width: min(340px, 88vw) !important;
+  max-height: min(58vh, 340px);
+  overflow: auto;
+}
+
+@media (max-width: 700px) {
+  .opponent-played-lane {
+    transform: translate(-50%, 16px) scale(.8) !important;
+  }
+  .player-played-lane {
+    transform: translate(-50%, -16px) scale(.8) !important;
+  }
+}

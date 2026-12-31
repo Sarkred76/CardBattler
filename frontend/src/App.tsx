@@ -27,6 +27,7 @@ type Card = {
 type BattleCard = { id: number; media_type?: string; hand_instance_key?: string; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; burn_remaining?: number; invulnerable_active?: boolean; rebirth_available?: boolean; rebirth_event_id?: number | null; black_lantern_event_id?: number | null; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
 type PendingBattlePlay = { cardId: number; insertIndex: number; targetKind: 'ally' | 'enemy' | 'copy'; allyTargetUnitId?: string; enemyTargetUnitId?: string; copyTargetUnitId?: string; copyTargetSide?: 'ally' | 'enemy' };
 type HeroAbility = { id: string; name: string; icon: string; cost: number; mode: 'target' | 'click' | 'passive'; passive: boolean; description: string; enabled: boolean; used_this_turn: boolean; can_use: boolean };
+type AbilityInspection = { id?: string; name: string; icon: string; cost?: number; passive?: boolean; description: string; kind?: string };
 type BattleInfo = {
   lobby_id: string;
   player: { name: string; photo_url: string; photo_media_type?: string; health: number; max_health?: number; hero_ability?: { id: string; name: string; cost: number; enabled: boolean; used_this_turn: boolean; can_use: boolean } | null; hero_abilities?: HeroAbility[] };
@@ -381,7 +382,7 @@ export default function App() {
   const [spectatorError, setSpectatorError] = useState('');
   const [spectatorFinished, setSpectatorFinished] = useState(false);
   const [previewCard, setPreviewCard] = useState<BattleCard | null>(null);
-  const [inspectedHeroAbility, setInspectedHeroAbility] = useState<HeroAbility | null>(null);
+  const [inspectedHeroAbility, setInspectedHeroAbility] = useState<AbilityInspection | null>(null);
   const heroAbilityInspectTimerRef = useRef<number | null>(null);
   const heroAbilityInspectTriggeredRef = useRef(false);
   const [draggingCardId, setDraggingCardId] = useState<number | null>(null);
@@ -852,7 +853,7 @@ export default function App() {
     }
   };
 
-  const beginHeroAbilityInspection = (ability: HeroAbility) => {
+  const beginHeroAbilityInspection = (ability: AbilityInspection) => {
     heroAbilityInspectTriggeredRef.current = false;
     if (heroAbilityInspectTimerRef.current !== null) window.clearTimeout(heroAbilityInspectTimerRef.current);
     setInspectedHeroAbility(null);
@@ -867,6 +868,13 @@ export default function App() {
     if (heroAbilityInspectTimerRef.current !== null) window.clearTimeout(heroAbilityInspectTimerRef.current);
     heroAbilityInspectTimerRef.current = null;
     setInspectedHeroAbility(null);
+  };
+
+  const endCardAbilityInspection = () => {
+    endHeroAbilityInspection();
+    // Card ability rows have no action on click; clear the shared long-press flag
+    // after the pointer event so it cannot suppress the player's next hero action.
+    window.setTimeout(() => { heroAbilityInspectTriggeredRef.current = false; }, 0);
   };
 
   // A long-press description is temporary: release/cancel closes it even when
@@ -1749,8 +1757,8 @@ export default function App() {
             <div className="battle-half opponent-half">
               <div className={`battle-opponent-hero${attackTarget?.type === 'hero' ? ' attack-target-active' : ''}${heroAbilityTarget?.type === 'hero' || (heroAbilityImpact?.target_type === 'hero' && heroAbilityImpact.target_side === 'opponent') ? ' hero-ability-target-active' : ''}${heroAbilityImpact?.target_type === 'hero' && heroAbilityImpact.target_side === 'opponent' ? ' battle-hero-ability-hit' : ''}${battleInfo.opponent.health <= 0 ? ' hero-shattering' : ''}`} data-opponent-hero="true">
                 {battleInfo.opponent.hero_abilities?.length ? <div className="battle-opponent-hero-abilities">
-                  {battleInfo.opponent.hero_abilities.map((ability) => <button type="button" className={`battle-opponent-hero-ability${ability.can_use ? ' is-ready' : ''}${ability.used_this_turn ? ' is-used' : ''}${ability.passive ? ' is-passive' : ''}`} key={ability.id} title="Удерживайте, чтобы прочитать описание" onPointerDown={() => beginHeroAbilityInspection(ability)} onPointerUp={endHeroAbilityInspection} onPointerLeave={endHeroAbilityInspection} onPointerCancel={endHeroAbilityInspection} onContextMenu={(event) => event.preventDefault()}><span>{ability.icon}</span><b>{ability.name.toLocaleUpperCase('ru-RU')}</b>{!ability.passive && <small>{ability.cost} ⚡</small>}</button>)}
-                </div> : battleInfo.opponent.hero_ability?.enabled && <span className={`battle-opponent-hero-ability${battleInfo.opponent.hero_ability.can_use ? ' is-ready' : ''}${battleInfo.opponent.hero_ability.used_this_turn ? ' is-used' : ''}`} title="Способность героя противника: Выстрел"><span>🎯</span><b>ВЫСТРЕЛ</b><small>1 ⚡</small></span>}
+                  {battleInfo.opponent.hero_abilities.map((ability) => <button type="button" className={`battle-opponent-hero-ability${ability.can_use ? ' is-ready' : ''}${ability.used_this_turn ? ' is-used' : ''}${ability.passive ? ' is-passive' : ''}`} key={ability.id} title="Удерживайте, чтобы прочитать описание" onPointerDown={() => beginHeroAbilityInspection(ability)} onPointerUp={endHeroAbilityInspection} onPointerLeave={endHeroAbilityInspection} onPointerCancel={endHeroAbilityInspection} onContextMenu={(event) => event.preventDefault()}><span>{ability.icon}</span><b>{ability.name}</b>{!ability.passive && <small>{ability.cost} ⚡</small>}</button>)}
+                </div> : battleInfo.opponent.hero_ability?.enabled && <span className={`battle-opponent-hero-ability${battleInfo.opponent.hero_ability.can_use ? ' is-ready' : ''}${battleInfo.opponent.hero_ability.used_this_turn ? ' is-used' : ''}`} title="Способность героя противника: Выстрел"><span>🎯</span><b>Выстрел</b><small>1 ⚡</small></span>}
                 {opponentHeroEffect && <span key={opponentHeroEffect.event_id} className={`battle-hero-effect-fx ${opponentHeroEffect.effect === 'damage' ? 'hero-effect-damage' : 'hero-effect-heal'}`}>{opponentHeroEffect.effect === 'damage' ? `−${opponentHeroEffect.amount}` : `+${opponentHeroEffect.amount}`}</span>}
                 <div className="battle-avatar-wrap">{battleInfo.opponent.photo_url ? <CardMedia src={battleInfo.opponent.photo_url} mediaType={battleInfo.opponent.photo_media_type} alt="Аватар противника" draggable={false} /> : <span>♜</span>}</div>
                 <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.opponent.name) } as CSSProperties}>{battleInfo.opponent.name}</b><span className="battle-health">♥ <strong>{battleInfo.opponent.health}</strong>{battleInfo.opponent.max_health ? <small>/{battleInfo.opponent.max_health}</small> : null}</span></div>
@@ -1786,14 +1794,14 @@ export default function App() {
                 }}
                 onContextMenu={(event) => event.preventDefault()}
               >
-                <span className="hero-ability-icon">🎯</span><b>ВЫСТРЕЛ</b><span className="hero-ability-cost">1 ⚡</span>
+                <span className="hero-ability-icon">🎯</span><b>Выстрел</b><span className="hero-ability-cost">1 ⚡</span>
               </button>}
               {battleInfo.player.hero_abilities?.some((ability) => ability.id !== 'dc_pd_shot') && <div className="battle-hero-ability-stack player-hero-ability-stack">
                 {(battleInfo.player.hero_abilities || []).filter((ability) => ability.id !== 'dc_pd_shot').map((ability) => ability.passive ? (
                   <button type="button" className="battle-hero-ability-passive" key={ability.id} title="Удерживайте, чтобы прочитать описание" onPointerDown={() => beginHeroAbilityInspection(ability)} onPointerUp={endHeroAbilityInspection} onPointerLeave={endHeroAbilityInspection} onPointerCancel={endHeroAbilityInspection} onContextMenu={(event) => event.preventDefault()}><b>{ability.icon}</b><span>{ability.name}</span></button>
                 ) : (
                   <button type="button" className={`battle-hero-ability-button hero-ability-click-button${ability.can_use && !heroAbilitySubmitting ? ' is-ready' : ''}${ability.used_this_turn ? ' is-used' : ''}`} key={ability.id} disabled={heroAbilitySubmitting || battleInfo.is_spectator} onPointerDown={() => beginHeroAbilityInspection(ability)} onPointerUp={endHeroAbilityInspection} onPointerLeave={endHeroAbilityInspection} onPointerCancel={endHeroAbilityInspection} onClick={() => { if (!heroAbilityInspectTriggeredRef.current && ability.can_use && battleInfo.is_my_turn) void submitClickHeroAbility(ability.id); heroAbilityInspectTriggeredRef.current = false; }} onContextMenu={(event) => event.preventDefault()} title="Нажмите, чтобы использовать; удерживайте, чтобы прочитать описание">
-                    <span className="hero-ability-icon">{ability.icon}</span><b>{ability.name.toLocaleUpperCase('ru-RU')}</b><span className="hero-ability-cost">{ability.cost} ⚡</span>
+                    <span className="hero-ability-icon">{ability.icon}</span><b>{ability.name}</b><span className="hero-ability-cost">{ability.cost} ⚡</span>
                   </button>
                 ))}
               </div>}
@@ -1814,7 +1822,7 @@ export default function App() {
                 <div className={`battle-hand-cards${battleInfo.is_spectator ? ' battle-spectator-hand' : ''}`}>
                   {battleInfo.is_spectator ? Array.from({ length: Math.min(5, battleInfo.player_hand_count || 0) }, (_, index) => <div className="battle-card-back spectator-card-back" key={index}><span>✦</span></div>) : battleInfo.hand.map((card, index) => <article
                     className={`battle-hand-card${getRarityFrameClass(card.rarity)}${drawnHandKeys.includes(getHandInstanceKey(card, index)) ? ' battle-card-draw-in' : ''}${draggingHandKey === getHandInstanceKey(card, index) ? ' is-being-dragged' : ''}`} key={getHandInstanceKey(card, index)}
-                    style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(14px) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
+                    style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(calc(50% + 14px)) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
                     onPointerDown={(event) => {
                       const needsSummonSlot = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'summon') || false;
                       const canPlay = battleInfo.game_started && battleInfo.is_my_turn && battleInfo.charges >= card.value && battleInfo.played_cards.length + (needsSummonSlot ? 2 : 1) <= 5 && !playingCard && !pendingPlay;
@@ -1943,7 +1951,7 @@ export default function App() {
           {inspectedHeroAbility && <div className="hero-ability-inspection-tooltip" role="status" aria-live="polite">
             <div className="hero-ability-inspection-icon">{inspectedHeroAbility.icon}</div>
             <h3>{inspectedHeroAbility.name}</h3>
-            <span className="hero-ability-inspection-kind">{inspectedHeroAbility.passive ? 'ПАССИВНАЯ СПОСОБНОСТЬ' : `АКТИВНАЯ · ${inspectedHeroAbility.cost} ⚡`}</span>
+            <span className="hero-ability-inspection-kind">{inspectedHeroAbility.kind || (inspectedHeroAbility.passive ? 'ПАССИВНАЯ СПОСОБНОСТЬ' : `АКТИВНАЯ · ${inspectedHeroAbility.cost} ⚡`)}</span>
             <p>{inspectedHeroAbility.description}</p>
           </div>}
           {previewCard && <div className="card-modal-backdrop battle-card-inspection-backdrop" role="presentation">
@@ -1957,7 +1965,32 @@ export default function App() {
                 <h2 className="card-modal-title">{previewCard.title}</h2>
                 <div className="card-modal-ability-panel">
                   {getCardAbilityDescriptions(previewCard.effects).length > 0 ? getCardAbilityDescriptions(previewCard.effects).map((ability) => (
-                    <div className={`card-modal-ability-row ability-${ability.type}`} key={`${previewCard.id}-${ability.name}`}><b>{ability.icon} {ability.name}</b></div>
+                    <button
+                      type="button"
+                      className={`card-modal-ability-row battle-card-ability-inspect ability-${ability.type}`}
+                      key={`${previewCard.id}-${ability.name}`}
+                      title="Удерживайте, чтобы прочитать подробное описание"
+                      onPointerDown={(event) => {
+                        event.preventDefault();
+                        const definition = ABILITY_DICTIONARY.find((item) => item.type === ability.type);
+                        const descriptionParts = [
+                          definition?.description || ability.description,
+                          (ability.type === 'inspiration' || ability.type === 'summon') ? ability.description : '',
+                          definition?.timing,
+                        ].filter((part, index, parts) => Boolean(part) && parts.indexOf(part) === index);
+                        beginHeroAbilityInspection({
+                          name: ability.name,
+                          icon: ability.icon,
+                          description: descriptionParts.join('\n\n') || ability.description,
+                          kind: 'ПОДРОБНОЕ ОПИСАНИЕ СПОСОБНОСТИ',
+                        });
+                      }}
+                      onPointerUp={endCardAbilityInspection}
+                      onPointerLeave={endCardAbilityInspection}
+                      onPointerCancel={endCardAbilityInspection}
+                      onContextMenu={(event) => event.preventDefault()}
+                      aria-label={`Удерживайте, чтобы прочитать описание способности ${ability.name}`}
+                    ><b>{ability.icon} {ability.name}</b></button>
                   )) : <span className="card-modal-no-ability">Нет способностей</span>}
                 </div>
               </div>
