@@ -230,8 +230,6 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       else if (type === 'on_play_heal_hero') badge = '▶ ЛЕЧЕНИЕ ГЕРОЯ 1';
       else if (type === 'inspiration') badge = '✨';
       else if (type === 'summon') badge = `▶ ПРИЗЫВ: ${String(effect.summon_card_title || (effect.card_id ? `#${effect.card_id}` : 'НЕ НАСТРОЕН')).toLocaleUpperCase('ru-RU')}`;
-      const resistanceCardTitle = String(effect.resistance_card_title || '').trim();
-      const resistanceCardId = Number(effect.card_id || 0);
       const shortDescriptions: Record<string, string> = {
         defender: 'Противник может атаковать только карты с «Защитником», пока они есть на поле.',
         on_play_draw: 'Возьмите одну карту из колоды.',
@@ -268,8 +266,8 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         type,
         name: type === 'on_play_draw' ? 'Возьмите карту' : name,
         icon: definition?.icon || '✦',
-        description: type === 'hero_resistance' && resistanceCardId > 0
-          ? `После смерти каждых 3 союзных карт призывает ${resistanceCardTitle ? `«${resistanceCardTitle}»` : 'указанную карту'}, если есть свободное место на поле.`
+        description: type === 'hero_resistance'
+          ? 'После смерти каждых 3 союзных карт призывает Batman "Injustice", если есть свободное место на поле.'
           : shortDescriptions[type] || String(effect.description || definition?.description || ''),
         badge,
       };
@@ -1788,8 +1786,7 @@ export default function App() {
           <div className="battle-board">
             {journalistAnimation && <div key={journalistAnimation.event_id} className={`battle-journalist-animation journalist-from-${journalistAnimation.source_side}`} aria-hidden="true">
               <div className="journalist-magic-wash" />
-              <svg className="journalist-ink-trail" viewBox="0 0 1000 560" preserveAspectRatio="none">
-                <path className="journalist-ink-shadow" d="M72 362 C154 246 216 445 312 345 S453 238 526 327 S682 438 758 326 S874 242 938 294" />
+              <svg className="journalist-ink-trail" viewBox="0 0 1000 560" preserveAspectRatio="xMidYMid meet">
                 <path className="journalist-ink-line" d="M72 362 C154 246 216 445 312 345 S453 238 526 327 S682 438 758 326 S874 242 938 294" />
                 <path className="journalist-ink-flick" d="M238 357 Q280 276 326 307 M590 351 Q632 284 677 312 M816 328 Q854 275 900 288" />
                 <circle className="journalist-ink-drop drop-one" cx="315" cy="345" r="7" />
