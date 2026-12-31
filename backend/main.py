@@ -2438,13 +2438,13 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             _ensure_matchmaking_schema(conn)
             lobby = conn.execute(
                 "SELECT lobby_id, player1_id, player2_id, turn_player_id, player1_deck, player2_deck, "
-                "player1_hand, player2_hand, player1_max_charges, player2_max_charges, player1_turns, player2_turns, turn_started_at, game_started_at, player1_hero_health, player2_hero_health, player1_fatigue, player2_fatigue, player1_next_charge_penalty, player2_next_charge_penalty, player1_units, player2_units, player1_next_charge_bonus, player2_next_charge_bonus "
+                "player1_hand, player2_hand, player1_max_charges, player2_max_charges, player1_turns, player2_turns, turn_started_at, game_started_at, player1_hero_health, player2_hero_health, player1_fatigue, player2_fatigue, player1_next_charge_penalty, player2_next_charge_penalty, player1_units, player2_units, player1_next_charge_bonus, player2_next_charge_bonus , first_player_id "
                 "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
                 "ORDER BY created_at DESC LIMIT 1 FOR UPDATE", (user_id, user_id)
             ).fetchone()
             if not lobby:
                 raise HTTPException(status_code=409, detail="Активный матч не найден.")
-            (lobby_id, p1, p2, turn_player, d1, d2, h1, h2, m1, m2, t1, t2, turn_started_at, game_started_at, hp1, hp2, fatigue1, fatigue2, penalty1, penalty2, units1, units2, bonus1, bonus2) = lobby
+            (lobby_id, p1, p2, turn_player, d1, d2, h1, h2, m1, m2, t1, t2, turn_started_at, game_started_at, hp1, hp2, fatigue1, fatigue2, penalty1, penalty2, units1, units2, bonus1, bonus2, first_player_id) = lobby
             if game_started_at is None:
                 raise HTTPException(status_code=409, detail="Ожидаем подключения второго игрока.")
             timed_out = bool(turn_started_at and time.time() - float(turn_started_at) >= 60)
@@ -2459,7 +2459,13 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             current_maximum = int(m1 if next_is_p1 else m2)
             pending_penalty = int(penalty1 if next_is_p1 else penalty2)
             pending_bonus = max(0, int(bonus1 if next_is_p1 else bonus2))
+            turns_before_start = int(t1 if next_is_p1 else t2)
+            is_second_player_first_turn = next_player != first_player_id and turns_before_start == 0
             normal_maximum = min(7, current_maximum + 1)
+            # The second player gets no extra charge on their first turn;
+            # instead, they draw one additional card at that turn's start.
+            if is_second_player_first_turn:
+                normal_maximum = current_maximum
             # Discharge suppresses the maximum increase; the bonus changes only current charges.
             maximum = max(1, normal_maximum - pending_penalty)
             new_charges = maximum + pending_bonus
@@ -2539,23 +2545,25 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             next_units = _sync_inspiration_health_auras(surviving_units, turn_catalogue, next_player_black_lanterns)
             next_played = [int(unit.get("card_id", 0)) for unit in next_units if int(unit.get("card_id", 0)) > 0]
             burn_event = None
-            if deck:
-                drawn = deck.pop(0)
-                if len(hand) < 5:
-                    hand.append(drawn)
+            draw_count = 2 if is_second_player_first_turn else 1
+            for _draw_index in range(draw_count):
+                if deck:
+                    drawn = deck.pop(0)
+                    if len(hand) < 5:
+                        hand.append(drawn)
+                    else:
+                        # The drawn card is burned; expose its identity only to its owner.
+                        burn_event = {"card_id": int(drawn), "event_id": time.time_ns()}
                 else:
-                    # The drawn card is burned; expose its identity only to its owner.
-                    burn_event = {"card_id": int(drawn), "event_id": time.time_ns()}
-            else:
-                # Fatigue increases only when a draw is attempted with an empty deck.
-                if next_is_p1:
-                    fatigue1 += 1
-                    hp1 -= fatigue1
-                    burn_event = {"fatigue_damage": fatigue1, "event_id": time.time_ns()}
-                else:
-                    fatigue2 += 1
-                    hp2 -= fatigue2
-                    burn_event = {"fatigue_damage": fatigue2, "event_id": time.time_ns()}
+                    # Each failed draw from an empty deck increases fatigue separately.
+                    if next_is_p1:
+                        fatigue1 += 1
+                        hp1 -= fatigue1
+                        burn_event = {"fatigue_damage": fatigue1, "event_id": time.time_ns()}
+                    else:
+                        fatigue2 += 1
+                        hp2 -= fatigue2
+                        burn_event = {"fatigue_damage": fatigue2, "event_id": time.time_ns()}
             winner_id = (p2 if next_is_p1 else p1) if (hp1 if next_is_p1 else hp2) <= 0 else None
             if next_is_p1:
                 conn.execute(
