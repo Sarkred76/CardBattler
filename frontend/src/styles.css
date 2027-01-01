@@ -3744,6 +3744,37 @@ h1, h2, p { margin-top: 0; }
 .battle-table-card .battle-card-abilities .type-venom { border-color: rgba(125, 190, 112, .58); color: #d3f0b8; }
 .battle-table-card .battle-card-abilities .type-fear { border-color: rgba(163, 128, 207, .58); color: #e2d2ff; }
 .battle-table-card .battle-card-abilities .type-inspiration { border-color: rgba(225, 190, 105, .62); color: #ffe6a5; }
+.battle-table-card .battle-card-abilities .type-clockmaker { border-color: rgba(111, 190, 211, .68); color: #c9f3ff; }
+.battle-table-card .battle-card-abilities .type-area_damage { border-color: rgba(228, 129, 90, .68); color: #ffd1bd; }
+
+/* Mind Control: make the skipped turn visible and keep the unit non-interactive for attacks. */
+.battle-table-card.battle-mind-controlled .battle-card-art > img,
+.battle-table-card.battle-mind-controlled .battle-card-art > video { opacity: .58; }
+.battle-mind-control-status {
+  position: absolute;
+  z-index: 12;
+  left: 50%;
+  bottom: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 92%;
+  padding: 2px 3px;
+  border: 1px solid rgba(168, 130, 225, .82);
+  border-radius: 4px;
+  background: rgba(27, 16, 48, .94);
+  color: #f0dfff;
+  font-size: clamp(5px, .55vw, 7px);
+  font-weight: 900;
+  line-height: 1;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, .45);
+}
+@media (max-width: 700px) {
+  .battle-mind-control-status { bottom: 3px; padding: 2px; font-size: 5px; }
+}
 @media (max-width: 700px) {
   .battle-table-card .battle-card-abilities { gap: 1px; max-height: 24px; margin-top: 3px; font-size: 5.5px; }
   .battle-table-card .battle-card-abilities .battle-permanent-ability-label { padding: 1px 2px; border-radius: 3px; }
