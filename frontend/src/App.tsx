@@ -25,7 +25,7 @@ type Card = {
 };
 
 type BattleCard = { id: number; media_type?: string; hand_instance_key?: string; unit_instance_id?: string; title: string; rarity: string; image_url: string; value: number; attack: number; hp: number; can_attack?: boolean; attacks_remaining?: number; shield_active?: boolean; shield_break_event_id?: number | null; transform_event_id?: number | null; burn_remaining?: number; invulnerable_active?: boolean; rebirth_available?: boolean; rebirth_event_id?: number | null; black_lantern_event_id?: number | null; mind_control_skip_active?: boolean; effects?: Array<{ type?: string; enabled?: boolean; description?: string; [key: string]: unknown }>; has_defender?: boolean };
-type PendingBattlePlay = { cardId: number; insertIndex: number; targetKind: 'ally' | 'enemy' | 'mind_control' | 'copy'; allyTargetUnitId?: string; enemyTargetUnitId?: string; mindControlTargetUnitId?: string; copyTargetUnitId?: string; copyTargetSide?: 'ally' | 'enemy' };
+type PendingBattlePlay = { cardId: number; insertIndex: number; targetKind: 'ally' | 'enemy' | 'mind_control' | 'soul_possession' | 'copy'; allyTargetUnitId?: string; enemyTargetUnitId?: string; mindControlTargetUnitId?: string; soulPossessionTargetUnitId?: string; copyTargetUnitId?: string; copyTargetSide?: 'ally' | 'enemy' };
 type HeroAbility = { id: string; name: string; icon: string; cost: number; resource?: 'charges' | 'health'; mode: 'target' | 'click' | 'passive'; passive: boolean; description: string; enabled: boolean; used_this_turn: boolean; can_use: boolean };
 type AbilityInspection = { id?: string; name: string; icon: string; cost?: number; passive?: boolean; description: string; kind?: string };
 type BattleInfo = {
@@ -52,6 +52,8 @@ type BattleInfo = {
   clockmaker_active?: boolean;
   clockmaker_reveal?: { event_id: number; cards: Array<{ id: number; owner_side: 'player' | 'opponent'; owner_name: string; title: string; rarity: string; image_url: string; media_type?: string; attack: number; hp: number }> } | null;
   last_mind_control?: { event_id: number; target_side: 'player' | 'opponent'; target_unit_id: string; source_side: 'player' | 'opponent' } | null;
+  last_soul_possession?: { event_id: number; source_side: 'player' | 'opponent'; target_side: 'player' | 'opponent'; target_unit_id: string; source_card: BattleCard } | null;
+  last_giant_slayer?: { event_id: number; source_side: 'player' | 'opponent'; target_side: 'player' | 'opponent'; victim_unit_id: string; victim_reborn: boolean; source_card: BattleCard; victim_card: BattleCard } | null;
   game_started: boolean;
   both_players_ready: boolean;
   last_burned_card?: (BattleCard & { event_id: number }) | null;
@@ -197,6 +199,8 @@ const ABILITY_DICTIONARY = [
   { type: 'clockmaker', name: 'Часовщик', icon: '⏱️', description: 'Если эта карта входит в вашу колоду в начале матча, каждый ваш ход длится на 15 секунд дольше.', timing: 'Пассивная способность. Проверяется один раз в начале матча по полной колоде; последующее удаление карты не отменяет бонус.' },
   { type: 'area_damage', name: 'Урон по области', icon: '💥', description: 'При атаке по карте противника наносит такой же урон выбранной цели и картам непосредственно слева и справа от неё. Соседние карты не отвечают атакой.', timing: 'Постоянный эффект: срабатывает при каждой атаке этой карты по карте противника.' },
   { type: 'on_play_mind_control', name: 'Контроль разума', icon: '🧠', description: 'При розыгрыше выберите карту противника. Она пропустит свой следующий ход и не сможет атаковать в этот ход.', timing: 'Срабатывает один раз сразу после розыгрыша; выбранная карта пропускает ближайший следующий ход своего владельца.' },
+  { type: 'on_play_soul_possession', name: 'Вселение души', icon: '👻', description: 'При розыгрыше выберите союзную карту. Она получает атаку и здоровье этой карты, а также её постоянные способности. Разыгранная карта не остаётся на поле.', timing: 'Срабатывает один раз при розыгрыше. Передаются характеристики и постоянные способности; другие эффекты при розыгрыше повторно не запускаются.' },
+  { type: 'on_play_giant_slayer', name: 'Убийца великанов', icon: '🗡️', description: 'При розыгрыше мгновенно уничтожает случайную карту противника с наибольшей атакой.', timing: 'Срабатывает один раз при розыгрыше. При равной максимальной атаке цель выбирается случайно.' },
   { type: 'hero_explosion', name: 'Взрыв', icon: '💣', description: 'За 2 заряда наносит 1 урон всем картам противника.', timing: 'Активная способность героя. Используется нажатием на кнопку над рамкой героя, один раз за ход.' },
   { type: 'hero_black_lanterns', name: 'Чёрные фонари', icon: '🖐', description: 'Все ваши карты при получении смертельного урона имеют 50% шанс возродиться с 1 здоровьем.', timing: 'Пассивная способность героя: действует постоянно и не требует зарядов.' },
   { type: 'hero_solar_energy', name: 'Энергия солнца', icon: '☀️', description: 'За 3 заряда все ваши карты на поле получают +1 к атаке и +1 к здоровью.', timing: 'Активная способность героя. Используется нажатием на кнопку над рамкой героя, один раз за ход.' },
@@ -236,6 +240,8 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       else if (type === 'on_play_damage_hero') badge = '▶ УРОН ГЕРОЮ 1';
       else if (type === 'on_play_heal_hero') badge = '▶ ЛЕЧЕНИЕ ГЕРОЯ 1';
       else if (type === 'on_play_mind_control') badge = '▶ КОНТРОЛЬ РАЗУМА';
+      else if (type === 'on_play_soul_possession') badge = '▶ ВСЕЛЕНИЕ ДУШИ';
+      else if (type === 'on_play_giant_slayer') badge = '▶ УБИЙЦА ВЕЛИКАНОВ';
       else if (type === 'clockmaker') badge = '⏱ ЧАСОВЩИК';
       else if (type === 'area_damage') badge = '💥 УРОН ПО ОБЛАСТИ';
       else if (type === 'inspiration') badge = '✨';
@@ -265,6 +271,8 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         clockmaker: 'Если эта карта была в вашей колоде в начале матча, ваши ходы длятся на 15 секунд дольше.',
         area_damage: 'При атаке по карте наносит такой же урон соседним картам слева и справа от цели.',
         on_play_mind_control: 'Выберите карту противника: она пропустит следующий ход и не сможет атаковать.',
+        on_play_soul_possession: 'Выберите союзную карту: она получит атаку, здоровье и постоянные способности этой карты. Сама карта исчезнет после вселения.',
+        on_play_giant_slayer: 'При розыгрыше уничтожает карту противника с наибольшей атакой. При равенстве цель выбирается случайно.',
         hero_explosion: 'За 2 заряда наносит 1 урон всем картам противника.',
         hero_black_lanterns: 'Ваши карты имеют 50% шанс возродиться с 1 здоровьем после смертельного урона.',
         hero_solar_energy: 'За 3 заряда ваши карты получают +1 к атаке и +1 к здоровью.',
@@ -429,6 +437,8 @@ export default function App() {
   const [journalistAnimation, setJournalistAnimation] = useState<{ event_id: number; unit_ids: string[]; source_side: 'player' | 'opponent' } | null>(null);
   const [clockmakerRevealAnimation, setClockmakerRevealAnimation] = useState<{ event_id: number; cards: NonNullable<BattleInfo['clockmaker_reveal']>['cards'] } | null>(null);
   const [mindControlPendulum, setMindControlPendulum] = useState<{ event_id: number; target_side: 'player' | 'opponent'; target_unit_id: string } | null>(null);
+  const [soulPossessionAnimation, setSoulPossessionAnimation] = useState<NonNullable<BattleInfo['last_soul_possession']> | null>(null);
+  const [giantSlayerAnimation, setGiantSlayerAnimation] = useState<NonNullable<BattleInfo['last_giant_slayer']> | null>(null);
   const [destroyedCards, setDestroyedCards] = useState<Array<{ card: BattleCard; side: 'player' | 'opponent'; unitId: string }>>([]);
   const [gameResult, setGameResult] = useState<'win' | 'loss' | null>(null);
   const resultTimerStartedRef = useRef(false);
@@ -456,6 +466,8 @@ export default function App() {
   const allyShieldEventRef = useRef<number | null>(null);
   const clockmakerRevealEventRef = useRef<number | null>(null);
   const mindControlEventRef = useRef<number | null>(null);
+  const soulPossessionEventRef = useRef<number | null>(null);
+  const giantSlayerEventRef = useRef<number | null>(null);
   const heroEffectEventsRef = useRef<number[]>([]);
   const fatigueEventRef = useRef<number | null>(null);
   const handPointerRef = useRef<{ pointerId: number; card: BattleCard; handKey: string; x: number; y: number; canPlay: boolean } | null>(null);
@@ -725,14 +737,15 @@ export default function App() {
     } finally { setTurnSubmitting(false); }
   };
 
-  const submitBattleCard = async (cardId: number, insertIndex: number, targetUnitId?: string, targetEnemyUnitId?: string, copyTargetUnitId?: string, copyTargetSide?: 'ally' | 'enemy', mindControlTargetUnitId?: string) => {
+  const submitBattleCard = async (cardId: number, insertIndex: number, targetUnitId?: string, targetEnemyUnitId?: string, copyTargetUnitId?: string, copyTargetSide?: 'ally' | 'enemy', mindControlTargetUnitId?: string, soulPossessionTargetUnitId?: string) => {
     if (!battleInfo || battleInfo.is_spectator || !battleInfo.game_started || !battleInfo.is_my_turn || playingCard) return;
     const card = battleInfo.hand.find((item) => item.id === cardId);
     if (!card) return;
     const hasSummon = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'summon') || false;
-    const requiredSlots = hasSummon ? 2 : 1;
+    const hasSoulPossession = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'on_play_soul_possession') || false;
+    const requiredSlots = hasSoulPossession ? (hasSummon ? 1 : 0) : (hasSummon ? 2 : 1);
     if (battleInfo.played_cards.length + requiredSlots > 5) {
-      setMatchError(hasSummon ? 'Для розыгрыша карты с призывом нужно два свободных места на поле.' : 'На вашей стороне уже находятся 5 карт.');
+      setMatchError(hasSummon && !hasSoulPossession ? 'Для розыгрыша карты с призывом нужно два свободных места на поле.' : 'На вашей стороне уже находятся 5 карт.');
       return;
     }
     if (battleInfo.charges < card.value) return;
@@ -746,6 +759,7 @@ export default function App() {
         ...(targetUnitId ? { target_unit_id: targetUnitId } : {}),
         ...(targetEnemyUnitId ? { target_enemy_unit_id: targetEnemyUnitId } : {}),
         ...(mindControlTargetUnitId ? { mind_control_target_unit_id: mindControlTargetUnitId } : {}),
+        ...(soulPossessionTargetUnitId ? { soul_possession_target_unit_id: soulPossessionTargetUnitId } : {}),
         ...(copyTargetUnitId && copyTargetSide ? { copy_target_unit_id: copyTargetUnitId, copy_target_side: copyTargetSide } : {}),
       });
       if (body.battle) setBattleInfo(body.battle);
@@ -767,7 +781,13 @@ export default function App() {
     const needsAllyTarget = hasEffect('grant_ally_shield');
     const needsEnemyTarget = hasEffect('on_play_burn') && battleInfo.opponent_played_cards.length > 0;
     const needsMindControlTarget = hasEffect('on_play_mind_control') && battleInfo.opponent_played_cards.length > 0;
+    const needsSoulPossessionTarget = hasEffect('on_play_soul_possession');
     const needsCopyTarget = hasEffect('on_play_copy');
+    if (needsSoulPossessionTarget && battleInfo.played_cards.length === 0) {
+      setMatchError('Для «Вселения души» нужна хотя бы одна союзная карта на поле.');
+      setDraggingCardId(null); setDraggingHandKey(null); setDragPosition(null);
+      return;
+    }
     if (needsCopyTarget && battleInfo.played_cards.length + battleInfo.opponent_played_cards.length === 0) {
       setMatchError('Для копирования на поле должна находиться хотя бы одна другая карта.');
       setDraggingCardId(null); setDraggingHandKey(null); setDragPosition(null);
@@ -776,7 +796,7 @@ export default function App() {
     setPreviewCard(null);
     setDraggingCardId(null); setDraggingHandKey(null);
     setDragPosition(null);
-    const targetKind = needsAllyTarget && !targetUnitId ? 'ally' : needsEnemyTarget ? 'enemy' : needsMindControlTarget ? 'mind_control' : needsCopyTarget ? 'copy' : null;
+    const targetKind = needsAllyTarget && !targetUnitId ? 'ally' : needsEnemyTarget ? 'enemy' : needsMindControlTarget ? 'mind_control' : needsSoulPossessionTarget ? 'soul_possession' : needsCopyTarget ? 'copy' : null;
     if (targetKind) {
       setPendingPlay({ cardId, insertIndex, targetKind, allyTargetUnitId: targetUnitId });
       return;
@@ -792,6 +812,7 @@ export default function App() {
       ...(pending.targetKind === 'ally' ? { allyTargetUnitId: targetUnitId } : {}),
       ...(pending.targetKind === 'enemy' ? { enemyTargetUnitId: targetUnitId } : {}),
       ...(pending.targetKind === 'mind_control' ? { mindControlTargetUnitId: targetUnitId } : {}),
+      ...(pending.targetKind === 'soul_possession' ? { soulPossessionTargetUnitId: targetUnitId } : {}),
       ...(pending.targetKind === 'copy' ? { copyTargetUnitId: targetUnitId, copyTargetSide: copySide } : {}),
     };
     const card = battleInfo.hand.find((item) => item.id === pending.cardId);
@@ -800,6 +821,7 @@ export default function App() {
     if (hasEffect('grant_ally_shield') && !picked.allyTargetUnitId) nextTarget = 'ally';
     else if (hasEffect('on_play_burn') && battleInfo.opponent_played_cards.length > 0 && !picked.enemyTargetUnitId) nextTarget = 'enemy';
     else if (hasEffect('on_play_mind_control') && battleInfo.opponent_played_cards.length > 0 && !picked.mindControlTargetUnitId) nextTarget = 'mind_control';
+    else if (hasEffect('on_play_soul_possession') && !picked.soulPossessionTargetUnitId) nextTarget = 'soul_possession';
     else if (hasEffect('on_play_copy') && !picked.copyTargetUnitId) nextTarget = 'copy';
 
     if (nextTarget) {
@@ -815,6 +837,7 @@ export default function App() {
       picked.copyTargetUnitId,
       picked.copyTargetSide,
       picked.mindControlTargetUnitId,
+      picked.soulPossessionTargetUnitId,
     );
   };
 
@@ -1383,6 +1406,24 @@ export default function App() {
   }, [battleInfo?.last_mind_control?.event_id, view]);
 
   useEffect(() => {
+    const event = battleInfo?.last_soul_possession;
+    if (!event?.event_id || !event.source_card || !event.target_unit_id || view !== 'battle' || soulPossessionEventRef.current === event.event_id) return;
+    soulPossessionEventRef.current = event.event_id;
+    setSoulPossessionAnimation(event);
+    const timer = window.setTimeout(() => setSoulPossessionAnimation((current) => current?.event_id === event.event_id ? null : current), 2450);
+    return () => window.clearTimeout(timer);
+  }, [battleInfo?.last_soul_possession?.event_id, view]);
+
+  useEffect(() => {
+    const event = battleInfo?.last_giant_slayer;
+    if (!event?.event_id || !event.source_card || !event.victim_card || view !== 'battle' || giantSlayerEventRef.current === event.event_id) return;
+    giantSlayerEventRef.current = event.event_id;
+    setGiantSlayerAnimation(event);
+    const timer = window.setTimeout(() => setGiantSlayerAnimation((current) => current?.event_id === event.event_id ? null : current), 3050);
+    return () => window.clearTimeout(timer);
+  }, [battleInfo?.last_giant_slayer?.event_id, view]);
+
+  useEffect(() => {
     const event = battleInfo?.last_summon;
     if (!event?.event_id || view !== 'battle' || summonEventRef.current === event.event_id) return;
     summonEventRef.current = event.event_id;
@@ -1853,6 +1894,28 @@ export default function App() {
                 <span className="battle-clockmaker-reveal-return">КАРТА ВОЗВРАЩЕНА В СЛУЧАЙНОЕ МЕСТО КОЛОДЫ</span>
               </div>
             </div>}
+            {soulPossessionAnimation && <div key={soulPossessionAnimation.event_id} className={`battle-soul-possession-animation to-${soulPossessionAnimation.target_side}`} aria-hidden="true">
+              <div className={`battle-soul-possession-projectile${getRarityFrameClass(soulPossessionAnimation.source_card.rarity)}`}>
+                <CardMedia src={soulPossessionAnimation.source_card.image_url} mediaType={soulPossessionAnimation.source_card.media_type} alt="" draggable={false} />
+                <span>👻</span>
+              </div>
+              <strong>ВСЕЛЕНИЕ ДУШИ</strong>
+              <small>АТАКА И СПОСОБНОСТИ ПЕРЕДАНЫ</small>
+            </div>}
+            {giantSlayerAnimation && <div key={giantSlayerAnimation.event_id} className={`battle-giant-slayer-animation from-${giantSlayerAnimation.source_side}`} aria-hidden="true">
+              <strong className="battle-giant-slayer-title">🗡️ УБИЙЦА ВЕЛИКАНОВ</strong>
+              <div className="battle-giant-slayer-cards">
+                <div className={`battle-giant-slayer-card killer${getRarityFrameClass(giantSlayerAnimation.source_card.rarity)}`}>
+                  <CardMedia src={giantSlayerAnimation.source_card.image_url} mediaType={giantSlayerAnimation.source_card.media_type} alt="" draggable={false} />
+                  <b>{giantSlayerAnimation.source_card.title}</b><small>ПРИЧИНА УНИЧТОЖЕНИЯ</small>
+                </div>
+                <span className="battle-giant-slayer-impact">⚔</span>
+                <div className={`battle-giant-slayer-card victim${getRarityFrameClass(giantSlayerAnimation.victim_card.rarity)}${giantSlayerAnimation.victim_reborn ? ' victim-reborn' : ''}`}>
+                  <CardMedia src={giantSlayerAnimation.victim_card.image_url} mediaType={giantSlayerAnimation.victim_card.media_type} alt="" draggable={false} />
+                  <b>{giantSlayerAnimation.victim_card.title}</b><small>{giantSlayerAnimation.victim_reborn ? 'ВОЗРОДИЛАСЬ' : 'УНИЧТОЖЕНА · МАКСИМАЛЬНАЯ АТАКА'}</small>
+                </div>
+              </div>
+            </div>}
             {journalistAnimation && <div key={journalistAnimation.event_id} className={`battle-journalist-animation journalist-from-${journalistAnimation.source_side}`} aria-hidden="true">
               <div className="journalist-magic-wash" />
               <div className="journalist-ink-trail">
@@ -1878,7 +1941,7 @@ export default function App() {
                 <small>РУКА · {battleInfo.opponent.hand_count}</small>
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
-                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${solarEnergyAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-solar-boost' : ''}${journalistAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-journalist-reroll' : ''}${card.mind_control_skip_active ? ' battle-mind-controlled' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}${heroAbilityTarget?.type === 'card' && heroAbilityTarget.unitId === card.unit_instance_id ? ' hero-ability-target-active' : ''}${heroAbilityImpact?.target_type === 'card' && heroAbilityImpact.target_side === 'opponent' && heroAbilityImpact.target_unit_id === card.unit_instance_id ? ' battle-hero-ability-hit' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true; fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Нажмите, чтобы рассмотреть ${card.title}`}>
+                {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${solarEnergyAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-solar-boost' : ''}${journalistAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-journalist-reroll' : ''}${card.mind_control_skip_active ? ' battle-mind-controlled' : ''}${soulPossessionAnimation?.target_side === 'opponent' && soulPossessionAnimation.target_unit_id === card.unit_instance_id ? ' battle-soul-possession-target' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}${heroAbilityTarget?.type === 'card' && heroAbilityTarget.unitId === card.unit_instance_id ? ' hero-ability-target-active' : ''}${heroAbilityImpact?.target_type === 'card' && heroAbilityImpact.target_side === 'opponent' && heroAbilityImpact.target_unit_id === card.unit_instance_id ? ' battle-hero-ability-hit' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true; fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Нажмите, чтобы рассмотреть ${card.title}`}>
                   <div className="battle-card-art"><CardMedia src={card.image_url} mediaType={card.media_type} alt={card.title} draggable={false} />{mindControlPendulum?.target_side === 'opponent' && mindControlPendulum.target_unit_id === card.unit_instance_id && <span key={mindControlPendulum.event_id} className="battle-hypnotic-pendulum" aria-label="Маятник контроля разума"><i className="battle-hypnotic-pendulum-swing"><b className="battle-hypnotic-pendulum-thread" /><b className="battle-hypnotic-pendulum-weight"><i /></b></i></span>}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}{card.black_lantern_event_id && <span key={card.black_lantern_event_id} className="battle-black-lantern-hand" aria-label="Возрождение Чёрных фонарей"><i className="zombie-hand-palm"><i/><i/><i/><i/><b/></i></span>}{card.mind_control_skip_active && <span className="battle-mind-control-status" title="Эта карта пропускает свой следующий ход">🧠 ХОД ПРОПУЩЕН</span>}</div>
                   <div className="battle-card-abilities">{getBattlefieldPassiveAbilityLabels(card).map((ability) => <span className={`battle-permanent-ability-label type-${ability.type}`} key={`${card.unit_instance_id || card.id}-${ability.type}`} title={ability.name}><b>{ability.icon}</b>{ability.name}</span>)}</div>
                 </article>)}
@@ -1921,7 +1984,7 @@ export default function App() {
                 <div className="battle-hero-meta"><b style={{ ['--battle-name-size' as string]: getBattleNameFontSize(battleInfo.player.name) } as CSSProperties}>{battleInfo.player.name}</b><span className="battle-health">♥ <strong>{battleInfo.player.health}</strong>{battleInfo.player.max_health ? <small>/{battleInfo.player.max_health}</small> : null}</span></div>
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
-                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${solarEnergyAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-solar-boost' : ''}${journalistAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-journalist-reroll' : ''}${card.mind_control_skip_active ? ' battle-mind-controlled' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}${heroAbilityImpact?.target_type === 'card' && heroAbilityImpact.target_side === 'player' && heroAbilityImpact.target_unit_id === card.unit_instance_id ? ' battle-hero-ability-hit' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true; const canAttack = Boolean(!battleInfo.is_spectator && battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Нажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
+                {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${solarEnergyAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-solar-boost' : ''}${journalistAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-journalist-reroll' : ''}${card.mind_control_skip_active ? ' battle-mind-controlled' : ''}${soulPossessionAnimation?.target_side === 'player' && soulPossessionAnimation.target_unit_id === card.unit_instance_id ? ' battle-soul-possession-target' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}${heroAbilityImpact?.target_type === 'card' && heroAbilityImpact.target_side === 'player' && heroAbilityImpact.target_unit_id === card.unit_instance_id ? ' battle-hero-ability-hit' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true; const canAttack = Boolean(!battleInfo.is_spectator && battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Нажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
                   <div className="battle-card-art"><CardMedia src={card.image_url} mediaType={card.media_type} alt={card.title} draggable={false} />{mindControlPendulum?.target_side === 'player' && mindControlPendulum.target_unit_id === card.unit_instance_id && <span key={mindControlPendulum.event_id} className="battle-hypnotic-pendulum" aria-label="Маятник контроля разума"><i className="battle-hypnotic-pendulum-swing"><b className="battle-hypnotic-pendulum-thread" /><b className="battle-hypnotic-pendulum-weight"><i /></b></i></span>}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}{card.black_lantern_event_id && <span key={card.black_lantern_event_id} className="battle-black-lantern-hand" aria-label="Возрождение Чёрных фонарей"><i className="zombie-hand-palm"><i/><i/><i/><i/><b/></i></span>}{card.mind_control_skip_active && <span className="battle-mind-control-status" title="Эта карта пропускает свой следующий ход">🧠 ХОД ПРОПУЩЕН</span>}</div>
                   <div className="battle-card-abilities">{getBattlefieldPassiveAbilityLabels(card).map((ability) => <span className={`battle-permanent-ability-label type-${ability.type}`} key={`${card.unit_instance_id || card.id}-${ability.type}`} title={ability.name}><b>{ability.icon}</b>{ability.name}</span>)}</div>
                 </article>)}
@@ -1935,7 +1998,9 @@ export default function App() {
                     style={{ zIndex: index + 1, transform: `translateX(calc(-50% + ${(index - (battleInfo.hand.length - 1) / 2) * 70}px)) translateY(calc(30% + 14px)) rotate(${(index - (battleInfo.hand.length - 1) / 2) * 7}deg)` } as CSSProperties}
                     onPointerDown={(event) => {
                       const needsSummonSlot = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'summon') || false;
-                      const canPlay = battleInfo.game_started && battleInfo.is_my_turn && battleInfo.charges >= card.value && battleInfo.played_cards.length + (needsSummonSlot ? 2 : 1) <= 5 && !playingCard && !pendingPlay;
+                      const hasSoulPossession = card.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'on_play_soul_possession') || false;
+                      const requiredSlots = hasSoulPossession ? (needsSummonSlot ? 1 : 0) : (needsSummonSlot ? 2 : 1);
+                      const canPlay = battleInfo.game_started && battleInfo.is_my_turn && battleInfo.charges >= card.value && battleInfo.played_cards.length + requiredSlots <= 5 && (!hasSoulPossession || battleInfo.played_cards.length > 0) && !playingCard && !pendingPlay;
                       event.preventDefault();
                       if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true;
                       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer capture is optional */ }
@@ -2009,15 +2074,15 @@ export default function App() {
             <span className="battle-burn-label">СЖИГАНИЕ КАРТЫ</span>
           </div>}
           {firstTurnNotice && <div role="status" style={{ position: 'absolute', top: '12%', left: '50%', transform: 'translateX(-50%)', zIndex: 30, padding: '10px 18px', borderRadius: 12, background: 'rgba(20, 24, 36, .94)', color: '#fff', fontWeight: 700, boxShadow: '0 6px 24px rgba(0,0,0,.35)', whiteSpace: 'nowrap' }}>{firstTurnNotice}</div>}
-          {pendingPlay && <div className="battle-ability-target-overlay" role="dialog" aria-modal="true" aria-label={pendingPlay.targetKind === 'ally' ? 'Выбор союзной карты для Щита' : pendingPlay.targetKind === 'enemy' ? 'Выбор карты противника для Ожога' : pendingPlay.targetKind === 'mind_control' ? 'Выбор карты противника для Контроля разума' : 'Выбор карты для копирования'}>
+          {pendingPlay && <div className="battle-ability-target-overlay" role="dialog" aria-modal="true" aria-label={pendingPlay.targetKind === 'ally' ? 'Выбор союзной карты для Щита' : pendingPlay.targetKind === 'soul_possession' ? 'Выбор союзной карты для Вселения души' : pendingPlay.targetKind === 'enemy' ? 'Выбор карты противника для Ожога' : pendingPlay.targetKind === 'mind_control' ? 'Выбор карты противника для Контроля разума' : 'Выбор карты для копирования'}>
             <div className="battle-ability-target-panel">
-              <strong>{pendingPlay.targetKind === 'ally' ? 'КОМУ ДАТЬ ЩИТ?' : pendingPlay.targetKind === 'enemy' ? 'КОГО ПОДЖЕЧЬ?' : pendingPlay.targetKind === 'mind_control' ? 'КЕМ УПРАВЛЯТЬ?' : 'КОГО СКОПИРОВАТЬ?'}</strong>
-              <p>{pendingPlay.targetKind === 'ally' ? 'Выберите союзную карту, которая получит Щит.' : pendingPlay.targetKind === 'enemy' ? 'Выберите карту противника. Она будет получать 1 урон в начале двух следующих своих ходов.' : pendingPlay.targetKind === 'mind_control' ? 'Выберите карту противника. В свой следующий ход она не сможет атаковать и пропустит его.' : 'Выберите любую карту на поле боя — разыгранная карта станет её копией.'}</p>
+              <strong>{pendingPlay.targetKind === 'ally' ? 'КОМУ ДАТЬ ЩИТ?' : pendingPlay.targetKind === 'soul_possession' ? 'В КОГО ВСЕЛИТЬ ДУШУ?' : pendingPlay.targetKind === 'enemy' ? 'КОГО ПОДЖЕЧЬ?' : pendingPlay.targetKind === 'mind_control' ? 'КЕМ УПРАВЛЯТЬ?' : 'КОГО СКОПИРОВАТЬ?'}</strong>
+              <p>{pendingPlay.targetKind === 'ally' ? 'Выберите союзную карту, которая получит Щит.' : pendingPlay.targetKind === 'soul_possession' ? 'Выберите союзную карту. Она получит атаку, здоровье и постоянные способности разыгрываемой карты; сама карта исчезнет.' : pendingPlay.targetKind === 'enemy' ? 'Выберите карту противника. Она будет получать 1 урон в начале двух следующих своих ходов.' : pendingPlay.targetKind === 'mind_control' ? 'Выберите карту противника. В свой следующий ход она не сможет атаковать и пропустит его.' : 'Выберите любую карту на поле боя — разыгранная карта станет её копией.'}</p>
               <div className="battle-ability-target-grid">
                 {pendingPlay.targetKind === 'ally' ? <>
                   {(() => {
                     const candidate = battleInfo.hand.find((item) => item.id === pendingPlay.cardId);
-                    return candidate ? <button type="button" className={`battle-ability-target-card battle-ability-target-self${getRarityFrameClass(candidate.rarity)}`} onClick={() => choosePendingTarget('self')}>
+                    return candidate && !candidate.effects?.some((effect) => effect.enabled !== false && String(effect.type).toLowerCase() === 'on_play_soul_possession') ? <button type="button" className={`battle-ability-target-card battle-ability-target-self${getRarityFrameClass(candidate.rarity)}`} onClick={() => choosePendingTarget('self')}>
                       {candidate.image_url ? <CardMedia src={candidate.image_url} mediaType={candidate.media_type} /> : <span>✦</span>}
                       <b>{candidate.title}</b><small>НОВАЯ КАРТА</small>
                     </button> : null;
@@ -2026,7 +2091,10 @@ export default function App() {
                     {ally.image_url ? <CardMedia src={ally.image_url} mediaType={ally.media_type} /> : <span>✦</span>}
                     <b>{ally.title}</b><small>⚔{ally.attack} · ♥{ally.hp}</small>
                   </button>)}
-                </> : (pendingPlay.targetKind === 'enemy' || pendingPlay.targetKind === 'mind_control') ? battleInfo.opponent_played_cards.map((enemy) => <button type="button" className={`battle-ability-target-card battle-ability-target-enemy${getRarityFrameClass(enemy.rarity)}`} key={enemy.unit_instance_id || `${enemy.id}-${enemy.title}`} onClick={() => choosePendingTarget(enemy.unit_instance_id || '')} disabled={!enemy.unit_instance_id}>
+                </> : pendingPlay.targetKind === 'soul_possession' ? battleInfo.played_cards.map((ally) => <button type="button" className={`battle-ability-target-card${getRarityFrameClass(ally.rarity)}`} key={`soul-${ally.unit_instance_id || ally.id}`} onClick={() => choosePendingTarget(ally.unit_instance_id || '')} disabled={!ally.unit_instance_id}>
+                  {ally.image_url ? <CardMedia src={ally.image_url} mediaType={ally.media_type} /> : <span>✦</span>}
+                  <b>{ally.title}</b><small>⚔{ally.attack} · ♥{ally.hp}</small>
+                </button>) : (pendingPlay.targetKind === 'enemy' || pendingPlay.targetKind === 'mind_control') ? battleInfo.opponent_played_cards.map((enemy) => <button type="button" className={`battle-ability-target-card battle-ability-target-enemy${getRarityFrameClass(enemy.rarity)}`} key={enemy.unit_instance_id || `${enemy.id}-${enemy.title}`} onClick={() => choosePendingTarget(enemy.unit_instance_id || '')} disabled={!enemy.unit_instance_id}>
                   {enemy.image_url ? <CardMedia src={enemy.image_url} mediaType={enemy.media_type} /> : <span>✦</span>}
                   <b>{enemy.title}</b><small>⚔{enemy.attack} · ♥{enemy.hp}</small>
                 </button>) : <>
