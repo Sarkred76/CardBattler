@@ -749,6 +749,8 @@ def _ensure_matchmaking_schema(conn) -> None:
             ("player2_next_charge_bonus", "INTEGER NOT NULL DEFAULT 0"),
             ("player1_clockmaker_active", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("player2_clockmaker_active", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("clockmaker_reveal", "JSONB"),
+            ("last_mind_control", "JSONB"),
             ("winner_id", "TEXT"),
             ("last_attack", "JSONB"),
         ]:
@@ -793,14 +795,30 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
     hands = []
     clockmaker_flags = []
     catalogue = {int(item["id"]): item for item in read_card_catalogue()}
+    clockmaker_reveal_items = []
     for player_id in (player1_id, player2_id):
         deck = _saved_deck_ids(player_id)
         # Clockmaker is checked once against the complete saved deck at match setup.
-        # Drawing, playing, or later removing that card does not change the bonus.
-        clockmaker_flags.append(any(_card_has_effect(catalogue.get(int(card_id)), "clockmaker") for card_id in deck))
+        # Reveal one copy before dealing, then return it to a random position in the deck.
+        clockmaker_card_id = next(
+            (int(card_id) for card_id in deck if _card_has_effect(catalogue.get(int(card_id)), "clockmaker")),
+            None,
+        )
+        clockmaker_flags.append(clockmaker_card_id is not None)
+        if clockmaker_card_id is not None:
+            deck.remove(clockmaker_card_id)
+            clockmaker_reveal_items.append({"owner_id": str(player_id), "card_id": clockmaker_card_id})
         random.shuffle(deck)
         hands.append(deck[:2])
-        decks.append(deck[2:])
+        remaining_deck = deck[2:]
+        if clockmaker_card_id is not None:
+            # The revealed copy is not consumed and cannot enter the opening hand.
+            remaining_deck.insert(random.randrange(len(remaining_deck) + 1), clockmaker_card_id)
+        decks.append(remaining_deck)
+    clockmaker_reveal = (
+        {"event_id": time.time_ns(), "items": clockmaker_reveal_items}
+        if clockmaker_reveal_items else None
+    )
     first_player_id = random.choice([player1_id, player2_id])
     player1_hero_health = _hero_health_from_database(conn, player1_id)
     player2_hero_health = _hero_health_from_database(conn, player2_id)
@@ -810,12 +828,13 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
         "player1_charges=1, player2_charges=1, player1_max_charges=1, player2_max_charges=1, "
         "player1_turns=CASE WHEN %s=player1_id THEN 1 ELSE 0 END, "
         "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END, "
-        "player1_clockmaker_active=%s, player2_clockmaker_active=%s, turn_started_at=NULL, "
+        "player1_clockmaker_active=%s, player2_clockmaker_active=%s, clockmaker_reveal=%s::jsonb, last_mind_control=NULL, turn_started_at=NULL, "
         "player1_ready=FALSE, player2_ready=FALSE, game_started_at=NULL, player1_played='[]'::jsonb, player2_played='[]'::jsonb, "
         "player1_last_burn=NULL, player2_last_burn=NULL, player1_units='[]'::jsonb, player2_units='[]'::jsonb, player1_hero_health=%s, player2_hero_health=%s, player1_fatigue=0, player2_fatigue=0, player1_hero_ability_used_turn=-1, player2_hero_ability_used_turn=-1, player1_hero_abilities_used='{}'::jsonb, player2_hero_abilities_used='{}'::jsonb, player1_hero_resistance_deaths=0, player2_hero_resistance_deaths=0, winner_id=NULL, last_attack=NULL, last_summon=NULL, last_resistance_summon=NULL, last_ally_shield=NULL, last_hero_effects='[]'::jsonb, last_hero_ability=NULL WHERE lobby_id=%s",
         (first_player_id, first_player_id, json.dumps(decks[0]), json.dumps(decks[1]),
          json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id,
-         clockmaker_flags[0], clockmaker_flags[1], player1_hero_health, player2_hero_health, lobby_id),
+         clockmaker_flags[0], clockmaker_flags[1], json.dumps(clockmaker_reveal) if clockmaker_reveal else None,
+         player1_hero_health, player2_hero_health, lobby_id),
     )
 
 
@@ -1253,7 +1272,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "player1_ready, player2_ready, game_started_at, player1_played, player2_played, player1_last_burn, player2_last_burn, "
         "player1_units, player2_units, player1_hero_health, player2_hero_health, last_attack, last_discharge, last_summon, last_resistance_summon, last_ally_shield, last_hero_effects, "
         "player1_turns, player2_turns, player1_hero_ability_used_turn, player2_hero_ability_used_turn, last_hero_ability, "
-        "player1_hero_abilities_used, player2_hero_abilities_used, player1_clockmaker_active, player2_clockmaker_active "
+        "player1_hero_abilities_used, player2_hero_abilities_used, player1_clockmaker_active, player2_clockmaker_active, "
+        "clockmaker_reveal, last_mind_control "
         "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
         "ORDER BY created_at DESC LIMIT 1", (user_id, user_id)
     ).fetchone()
@@ -1266,7 +1286,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
      p1_deck, p2_deck, p1_hand, p2_hand, p1_charges, p2_charges, p1_max, p2_max,
      turn_started_at, p1_ready, p2_ready, game_started_at, p1_played, p2_played, p1_last_burn, p2_last_burn, p1_units, p2_units, p1_hero_health, p2_hero_health, last_attack, last_discharge, last_summon, last_resistance_summon, last_ally_shield, last_hero_effects,
      p1_turns, p2_turns, p1_hero_used_turn, p2_hero_used_turn, last_hero_ability,
-     p1_hero_abilities_used, p2_hero_abilities_used, p1_clockmaker_active, p2_clockmaker_active) = lobby
+     p1_hero_abilities_used, p2_hero_abilities_used, p1_clockmaker_active, p2_clockmaker_active,
+     clockmaker_reveal, last_mind_control) = lobby
     is_first = user_id == p1_id
     opponent_name = p2_name if is_first else p1_name
     opponent_photo = p2_photo if is_first else p1_photo
@@ -1503,6 +1524,51 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             "amount": max(0, int(event.get("amount", 0) or 0)),
             "target": "player" if str(event.get("target_player_id")) == str(user_id) else "opponent",
         })
+    clockmaker_reveal_payload = None
+    if game_started_at is not None and isinstance(clockmaker_reveal, dict):
+        reveal_cards = []
+        for item in clockmaker_reveal.get("items", []):
+            if not isinstance(item, dict):
+                continue
+            try:
+                reveal_card_id = int(item.get("card_id", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            reveal_card = catalogue.get(reveal_card_id)
+            if not reveal_card:
+                continue
+            reveal_owner_id = str(item.get("owner_id") or "")
+            reveal_is_player = reveal_owner_id == str(user_id)
+            reveal_owner_name = p1_name if reveal_owner_id == str(p1_id) else p2_name
+            endpoint = _card_media_endpoint(reveal_card)
+            reveal_cards.append({
+                "id": reveal_card_id,
+                "owner_side": "player" if reveal_is_player else "opponent",
+                "owner_name": str(reveal_owner_name or "Игрок"),
+                "title": reveal_card.get("title") or f"Карта #{reveal_card_id}",
+                "rarity": reveal_card.get("rarity") or "common",
+                "image_url": f"/api/cards/{reveal_card_id}/{endpoint}?init_data={auth_query}",
+                "media_type": str(reveal_card.get("media_type") or "photo").lower(),
+                "attack": int(reveal_card.get("attack", 0) or 0),
+                "hp": int(reveal_card.get("hp", 0) or 0),
+            })
+        if reveal_cards:
+            clockmaker_reveal_payload = {
+                "event_id": clockmaker_reveal.get("event_id"),
+                "cards": reveal_cards,
+            }
+
+    mind_control_payload = None
+    if isinstance(last_mind_control, dict) and last_mind_control.get("event_id"):
+        target_player_id = str(last_mind_control.get("target_player_id") or "")
+        source_player_id = str(last_mind_control.get("source_player_id") or "")
+        mind_control_payload = {
+            "event_id": last_mind_control.get("event_id"),
+            "target_side": "player" if target_player_id == str(user_id) else "opponent",
+            "target_unit_id": str(last_mind_control.get("target_unit_id") or ""),
+            "source_side": "player" if source_player_id == str(user_id) else "opponent",
+        }
+
     first_name = p1_name if first_player_id == p1_id else p2_name
     player_photo_url, player_photo_media_type = _hero_photo_details(conn, user_id, init_data, catalogue)
     opponent_photo_url, opponent_photo_media_type = _hero_photo_details(conn, opponent_id, init_data, catalogue)
@@ -1529,6 +1595,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "last_ally_shield": last_ally_shield if isinstance(last_ally_shield, dict) else None,
         "last_hero_effects": hero_effect_payloads,
         "last_hero_ability": last_hero_ability_payload,
+        "clockmaker_reveal": clockmaker_reveal_payload,
+        "last_mind_control": mind_control_payload,
         "deck_remaining": len(own_deck or []), "charges": own_charges,
         "max_charges": own_max, "is_my_turn": turn_player_id == user_id,
         "turn_player_name": p1_name if turn_player_id == p1_id else p2_name,
@@ -1538,7 +1606,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "turn_started_at": float(turn_started_at or 0),
         "turn_duration_seconds": active_turn_duration,
         "clockmaker_active": own_clockmaker_active,
-        "turn_seconds_remaining": max(0, active_turn_duration - int(time.time() - float(turn_started_at or time.time()))) if game_started_at is not None else active_turn_duration,
+        "turn_seconds_remaining": max(0, active_turn_duration - max(0, int(time.time() - float(turn_started_at or time.time())))) if game_started_at is not None else active_turn_duration,
     }
 
 
@@ -1849,13 +1917,13 @@ def matchmaking_ready(payload: MatchmakingRequest) -> dict[str, Any]:
         with connect(get_database_conninfo()) as conn:
             _ensure_matchmaking_schema(conn)
             lobby = conn.execute(
-                "SELECT lobby_id, player1_id, player2_id, game_started_at FROM miniapp_match_lobbies "
+                "SELECT lobby_id, player1_id, player2_id, game_started_at, clockmaker_reveal FROM miniapp_match_lobbies "
                 "WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
                 "ORDER BY created_at DESC LIMIT 1 FOR UPDATE", (user_id, user_id)
             ).fetchone()
             if not lobby:
                 raise HTTPException(status_code=409, detail="Активный матч не найден.")
-            lobby_id, p1, p2, started_at = lobby
+            lobby_id, p1, p2, started_at, clockmaker_reveal = lobby
             if started_at is None:
                 ready_column = "player1_ready" if user_id == p1 else "player2_ready"
                 conn.execute(f"UPDATE miniapp_match_lobbies SET {ready_column}=TRUE WHERE lobby_id=%s", (lobby_id,))
@@ -1864,9 +1932,12 @@ def matchmaking_ready(payload: MatchmakingRequest) -> dict[str, Any]:
                 ).fetchone()
                 if ready_state and ready_state[0] and ready_state[1]:
                     now = time.time()
+                    reveal_items = clockmaker_reveal.get("items", []) if isinstance(clockmaker_reveal, dict) else []
+                    # Give both players enough time to see the shared reveal without losing turn time.
+                    turn_clock_starts_at = now + (5.0 if reveal_items else 0.0)
                     conn.execute(
                         "UPDATE miniapp_match_lobbies SET game_started_at=%s, turn_started_at=%s WHERE lobby_id=%s AND game_started_at IS NULL",
-                        (now, now, lobby_id),
+                        (now, turn_clock_starts_at, lobby_id),
                     )
             return {"ok": True, "battle": _battle_payload(conn, user_id, payload.init_data, profile)}
     except HTTPException:
@@ -1946,6 +2017,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             enemy_units = list((units2 if is_p1 else units1) or [])
             burn_target_unit = None
             mind_control_target_unit = None
+            mind_control_event = None
             if ally_shield_effect:
                 if not payload.target_unit_id:
                     raise HTTPException(status_code=409, detail="Выберите союзную карту, которой нужно дать щит.")
@@ -2059,6 +2131,12 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             if mind_control_effect and mind_control_target_unit is not None:
                 enemy_turn_count = int(turns2 if is_p1 else turns1)
                 mind_control_target_unit["mind_control_skip_turn"] = enemy_turn_count + 1
+                mind_control_event = {
+                    "event_id": time.time_ns(),
+                    "source_player_id": str(user_id),
+                    "target_player_id": str(p2 if is_p1 else p1),
+                    "target_unit_id": str(mind_control_target_unit.get("unit_id") or ""),
+                }
 
             summon_event = None
             if summoned_card is not None and summoned_card_id is not None:
@@ -2177,13 +2255,13 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             winner_id = p2 if int(hp1) <= 0 else p1 if int(hp2) <= 0 else None
             if is_p1:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET player1_hand=%s::jsonb, player2_hand=%s::jsonb, player1_deck=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_units=%s::jsonb, player2_units=%s::jsonb, player1_charges=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, player1_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
-                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp1, hp2, fatigue1, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
+                    "UPDATE miniapp_match_lobbies SET player1_hand=%s::jsonb, player2_hand=%s::jsonb, player1_deck=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_units=%s::jsonb, player2_units=%s::jsonb, player1_charges=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, player1_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_mind_control=COALESCE(%s::jsonb, last_mind_control), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp1, hp2, fatigue1, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(mind_control_event) if mind_control_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
                 )
             else:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET player2_hand=%s::jsonb, player1_hand=%s::jsonb, player2_deck=%s::jsonb, player2_played=%s::jsonb, player1_played=%s::jsonb, player2_units=%s::jsonb, player1_units=%s::jsonb, player2_charges=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player1_hero_health=%s, player2_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
-                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp2, hp1, fatigue2, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
+                    "UPDATE miniapp_match_lobbies SET player2_hand=%s::jsonb, player1_hand=%s::jsonb, player2_deck=%s::jsonb, player2_played=%s::jsonb, player1_played=%s::jsonb, player2_units=%s::jsonb, player1_units=%s::jsonb, player2_charges=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player1_hero_health=%s, player2_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_mind_control=COALESCE(%s::jsonb, last_mind_control), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp2, hp1, fatigue2, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(mind_control_event) if mind_control_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
                 )
             return {"ok": True, "winner_id": winner_id, "battle": _battle_payload(conn, user_id, payload.init_data, profile) if winner_id is None else None}
     except HTTPException:
