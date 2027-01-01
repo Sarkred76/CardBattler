@@ -50,6 +50,8 @@ type BattleInfo = {
   turn_seconds_remaining: number;
   turn_duration_seconds: number;
   clockmaker_active?: boolean;
+  clockmaker_reveal?: { event_id: number; cards: Array<{ id: number; owner_side: 'player' | 'opponent'; owner_name: string; title: string; rarity: string; image_url: string; media_type?: string; attack: number; hp: number }> } | null;
+  last_mind_control?: { event_id: number; target_side: 'player' | 'opponent'; target_unit_id: string; source_side: 'player' | 'opponent' } | null;
   game_started: boolean;
   both_players_ready: boolean;
   last_burned_card?: (BattleCard & { event_id: number }) | null;
@@ -425,6 +427,8 @@ export default function App() {
   const [heroBombAnimation, setHeroBombAnimation] = useState<{ event_id: number; source_side: 'player' | 'opponent' } | null>(null);
   const [solarEnergyAnimation, setSolarEnergyAnimation] = useState<{ event_id: number; unit_ids: string[] } | null>(null);
   const [journalistAnimation, setJournalistAnimation] = useState<{ event_id: number; unit_ids: string[]; source_side: 'player' | 'opponent' } | null>(null);
+  const [clockmakerRevealAnimation, setClockmakerRevealAnimation] = useState<{ event_id: number; cards: NonNullable<BattleInfo['clockmaker_reveal']>['cards'] } | null>(null);
+  const [mindControlPendulum, setMindControlPendulum] = useState<{ event_id: number; target_side: 'player' | 'opponent'; target_unit_id: string } | null>(null);
   const [destroyedCards, setDestroyedCards] = useState<Array<{ card: BattleCard; side: 'player' | 'opponent'; unitId: string }>>([]);
   const [gameResult, setGameResult] = useState<'win' | 'loss' | null>(null);
   const resultTimerStartedRef = useRef(false);
@@ -450,6 +454,8 @@ export default function App() {
   const summonEventRef = useRef<number | null>(null);
   const resistanceSummonEventRef = useRef<number | null>(null);
   const allyShieldEventRef = useRef<number | null>(null);
+  const clockmakerRevealEventRef = useRef<number | null>(null);
+  const mindControlEventRef = useRef<number | null>(null);
   const heroEffectEventsRef = useRef<number[]>([]);
   const fatigueEventRef = useRef<number | null>(null);
   const handPointerRef = useRef<{ pointerId: number; card: BattleCard; handKey: string; x: number; y: number; canPlay: boolean } | null>(null);
@@ -1359,6 +1365,24 @@ export default function App() {
   }, [battleInfo]);
 
   useEffect(() => {
+    const event = battleInfo?.clockmaker_reveal;
+    if (!event?.event_id || !event.cards?.length || view !== 'battle' || clockmakerRevealEventRef.current === event.event_id) return;
+    clockmakerRevealEventRef.current = event.event_id;
+    setClockmakerRevealAnimation({ event_id: event.event_id, cards: event.cards });
+    const timer = window.setTimeout(() => setClockmakerRevealAnimation((current) => current?.event_id === event.event_id ? null : current), 4300);
+    return () => window.clearTimeout(timer);
+  }, [battleInfo?.clockmaker_reveal?.event_id, view]);
+
+  useEffect(() => {
+    const event = battleInfo?.last_mind_control;
+    if (!event?.event_id || !event.target_unit_id || view !== 'battle' || mindControlEventRef.current === event.event_id) return;
+    mindControlEventRef.current = event.event_id;
+    setMindControlPendulum({ event_id: event.event_id, target_side: event.target_side, target_unit_id: event.target_unit_id });
+    const timer = window.setTimeout(() => setMindControlPendulum((current) => current?.event_id === event.event_id ? null : current), 2650);
+    return () => window.clearTimeout(timer);
+  }, [battleInfo?.last_mind_control?.event_id, view]);
+
+  useEffect(() => {
     const event = battleInfo?.last_summon;
     if (!event?.event_id || view !== 'battle' || summonEventRef.current === event.event_id) return;
     summonEventRef.current = event.event_id;
@@ -1418,7 +1442,8 @@ export default function App() {
     if (!battleInfo?.game_started || !battleInfo.turn_started_at || view !== 'battle' || battleInfo.is_spectator) return;
     const update = () => {
       const turnDuration = Math.max(60, Number(battleInfo.turn_duration_seconds) || 60);
-      const remaining = Math.max(0, turnDuration - Math.floor(Date.now() / 1000 - battleInfo.turn_started_at));
+      const elapsedSeconds = Math.max(0, Math.floor(Date.now() / 1000 - battleInfo.turn_started_at));
+      const remaining = Math.max(0, turnDuration - elapsedSeconds);
       setTurnSeconds(remaining);
       if (remaining <= 0 && !timeoutTriggeredRef.current && !turnSubmitting) {
         timeoutTriggeredRef.current = true;
@@ -1813,6 +1838,21 @@ export default function App() {
           {battleInfo.is_spectator && <div className="battle-spectator-banner">◉ НАБЛЮДАТЕЛЬ · ХОД: {battleInfo.turn_player_name}</div>}
           {isDesktopClient && <button type="button" className="battle-fullscreen-button battle-fullscreen-desktop-only" onClick={() => void toggleBattleFullscreen()}>{isFullscreen ? '↙ Выйти из полного экрана' : '⛶ Полный экран'}</button>}
           <div className="battle-board">
+            {clockmakerRevealAnimation && <div key={clockmakerRevealAnimation.event_id} className="battle-clockmaker-reveal" role="status" aria-live="polite">
+              <div className="battle-clockmaker-reveal-panel">
+                <span className="battle-clockmaker-reveal-kicker">СЕКРЕТ КОЛОДЫ</span>
+                <strong>⏱ ЧАСОВЩИК ОБНАРУЖЕН</strong>
+                <p>Ходы владельца этой карты длятся на <b>15 секунд дольше</b>.</p>
+                <div className="battle-clockmaker-reveal-cards">
+                  {clockmakerRevealAnimation.cards.map((card) => <div className={`battle-clockmaker-reveal-card${getRarityFrameClass(card.rarity)}`} key={`${clockmakerRevealAnimation.event_id}-${card.owner_side}-${card.id}`}>
+                    <div className="battle-clockmaker-reveal-art"><CardMedia src={card.image_url} mediaType={card.media_type} alt={card.title} draggable={false} /><span>⏱</span></div>
+                    <b>{card.title}</b>
+                    <small>{card.owner_name} · +15 секунд к ходу</small>
+                  </div>)}
+                </div>
+                <span className="battle-clockmaker-reveal-return">КАРТА ВОЗВРАЩЕНА В СЛУЧАЙНОЕ МЕСТО КОЛОДЫ</span>
+              </div>
+            </div>}
             {journalistAnimation && <div key={journalistAnimation.event_id} className={`battle-journalist-animation journalist-from-${journalistAnimation.source_side}`} aria-hidden="true">
               <div className="journalist-magic-wash" />
               <div className="journalist-ink-trail">
@@ -1839,7 +1879,7 @@ export default function App() {
               </div>
               <div className="battle-played-lane opponent-played-lane" aria-label="Карты противника на поле">
                 {battleInfo.opponent_played_cards.map((card) => <article className={`battle-table-card${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${solarEnergyAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-solar-boost' : ''}${journalistAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-journalist-reroll' : ''}${card.mind_control_skip_active ? ' battle-mind-controlled' : ''}${attackTarget?.type === 'card' && (attackTarget.unitId ? attackTarget.unitId === card.unit_instance_id : attackTarget.id === card.id) ? ' attack-target-active' : ''}${heroAbilityTarget?.type === 'card' && heroAbilityTarget.unitId === card.unit_instance_id ? ' hero-ability-target-active' : ''}${heroAbilityImpact?.target_type === 'card' && heroAbilityImpact.target_side === 'opponent' && heroAbilityImpact.target_unit_id === card.unit_instance_id ? ' battle-hero-ability-hit' : ''}`} data-played-card="true" data-opponent-card={card.id} data-opponent-unit-card={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true; fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack: false, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Нажмите, чтобы рассмотреть ${card.title}`}>
-                  <div className="battle-card-art"><CardMedia src={card.image_url} mediaType={card.media_type} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}{card.black_lantern_event_id && <span key={card.black_lantern_event_id} className="battle-black-lantern-hand" aria-label="Возрождение Чёрных фонарей"><i className="zombie-hand-palm"><i/><i/><i/><i/><b/></i></span>}{card.mind_control_skip_active && <span className="battle-mind-control-status" title="Эта карта пропускает свой следующий ход">🧠 ХОД ПРОПУЩЕН</span>}</div>
+                  <div className="battle-card-art"><CardMedia src={card.image_url} mediaType={card.media_type} alt={card.title} draggable={false} />{mindControlPendulum?.target_side === 'opponent' && mindControlPendulum.target_unit_id === card.unit_instance_id && <span key={mindControlPendulum.event_id} className="battle-hypnotic-pendulum" aria-label="Маятник контроля разума"><i className="battle-hypnotic-pendulum-swing"><b className="battle-hypnotic-pendulum-thread" /><b className="battle-hypnotic-pendulum-weight"><i /></b></i></span>}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}{card.black_lantern_event_id && <span key={card.black_lantern_event_id} className="battle-black-lantern-hand" aria-label="Возрождение Чёрных фонарей"><i className="zombie-hand-palm"><i/><i/><i/><i/><b/></i></span>}{card.mind_control_skip_active && <span className="battle-mind-control-status" title="Эта карта пропускает свой следующий ход">🧠 ХОД ПРОПУЩЕН</span>}</div>
                   <div className="battle-card-abilities">{getBattlefieldPassiveAbilityLabels(card).map((ability) => <span className={`battle-permanent-ability-label type-${ability.type}`} key={`${card.unit_instance_id || card.id}-${ability.type}`} title={ability.name}><b>{ability.icon}</b>{ability.name}</span>)}</div>
                 </article>)}
               </div>
@@ -1882,7 +1922,7 @@ export default function App() {
               </div>
               <div ref={playerBattleLaneRef} className={`battle-played-lane player-played-lane${draggingCardId !== null ? ' is-drop-active' : ''}`} aria-label="Ваша сторона поля боя">
                 {battleInfo.played_cards.map((card) => <article className={`battle-table-card battle-own-unit${getRarityFrameClass(card.rarity)}${card.shield_active ? ' battle-shield-active' : ''}${card.invulnerable_active ? ' battle-invulnerable' : ''}${brokenShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-break' : ''}${grantedShieldUnitIds.includes(card.unit_instance_id || '') ? ' battle-shield-granted' : ''}${summonedUnitIds.includes(card.unit_instance_id || '') ? ' battle-card-summoned' : ''}${acrobatCards.includes(card.unit_instance_id || '') ? ' battle-acrobat-dodge' : ''}${mercenaryCards.includes(card.unit_instance_id || '') ? ' battle-mercenary-trigger' : ''}${transformedCards.includes(card.unit_instance_id || '') ? ' battle-transform-trigger' : ''}${solarEnergyAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-solar-boost' : ''}${journalistAnimation?.unit_ids.includes(card.unit_instance_id || '') ? ' battle-journalist-reroll' : ''}${card.mind_control_skip_active ? ' battle-mind-controlled' : ''}${card.can_attack && battleInfo.is_my_turn ? ' unit-can-attack' : ''}${attackingUnitId === card.unit_instance_id ? ' unit-is-attacking' : ''}${heroAbilityImpact?.target_type === 'card' && heroAbilityImpact.target_side === 'player' && heroAbilityImpact.target_unit_id === card.unit_instance_id ? ' battle-hero-ability-hit' : ''}`} data-played-card="true" data-attacker-card-id={card.id} data-attacker-unit-id={card.unit_instance_id} key={card.unit_instance_id || card.id} onPointerDown={(event) => { event.preventDefault(); if (event.pointerType === 'mouse') suppressBattleHoverPreviewRef.current = true; const canAttack = Boolean(!battleInfo.is_spectator && battleInfo.game_started && battleInfo.is_my_turn && card.can_attack && attackingUnitId === null && !attackAnimating); fieldCardPointerRef.current = { pointerId: event.pointerId, card, x: event.clientX, y: event.clientY, canAttack, unitId: card.unit_instance_id || undefined, pointerType: event.pointerType }; }} onContextMenu={(event) => event.preventDefault()} aria-label={`Нажмите, чтобы рассмотреть карту ${card.title}; потяните, чтобы атаковать`}>
-                  <div className="battle-card-art"><CardMedia src={card.image_url} mediaType={card.media_type} alt={card.title} draggable={false} /><span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}{card.black_lantern_event_id && <span key={card.black_lantern_event_id} className="battle-black-lantern-hand" aria-label="Возрождение Чёрных фонарей"><i className="zombie-hand-palm"><i/><i/><i/><i/><b/></i></span>}{card.mind_control_skip_active && <span className="battle-mind-control-status" title="Эта карта пропускает свой следующий ход">🧠 ХОД ПРОПУЩЕН</span>}</div>
+                  <div className="battle-card-art"><CardMedia src={card.image_url} mediaType={card.media_type} alt={card.title} draggable={false} />{mindControlPendulum?.target_side === 'player' && mindControlPendulum.target_unit_id === card.unit_instance_id && <span key={mindControlPendulum.event_id} className="battle-hypnotic-pendulum" aria-label="Маятник контроля разума"><i className="battle-hypnotic-pendulum-swing"><b className="battle-hypnotic-pendulum-thread" /><b className="battle-hypnotic-pendulum-weight"><i /></b></i></span>}<span className="battle-card-badge battle-card-attack">⚔{card.attack}</span><span className="battle-card-badge battle-card-hp">♥{card.hp}</span>{card.invulnerable_active && <span className="battle-invulnerability-sphere" aria-label="Неуязвимость" title="Неуязвимость" />}{card.rebirth_available && <span className="battle-rebirth-status" aria-label="Возрождение доступно" title="Возрождение доступно">♻</span>}{(card.burn_remaining || 0) > 0 && <span className="battle-burn-status" title={`Ожог: осталось ходов — ${card.burn_remaining}`}><b>🔥</b><i>{card.burn_remaining}</i></span>}{card.black_lantern_event_id && <span key={card.black_lantern_event_id} className="battle-black-lantern-hand" aria-label="Возрождение Чёрных фонарей"><i className="zombie-hand-palm"><i/><i/><i/><i/><b/></i></span>}{card.mind_control_skip_active && <span className="battle-mind-control-status" title="Эта карта пропускает свой следующий ход">🧠 ХОД ПРОПУЩЕН</span>}</div>
                   <div className="battle-card-abilities">{getBattlefieldPassiveAbilityLabels(card).map((ability) => <span className={`battle-permanent-ability-label type-${ability.type}`} key={`${card.unit_instance_id || card.id}-${ability.type}`} title={ability.name}><b>{ability.icon}</b>{ability.name}</span>)}</div>
                 </article>)}
                 {draggingCardId !== null && <span className="battle-drop-hint">ОТПУСТИТЕ, ЧТОБЫ РАЗЫГРАТЬ</span>}
