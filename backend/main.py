@@ -751,6 +751,8 @@ def _ensure_matchmaking_schema(conn) -> None:
             ("player2_clockmaker_active", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("clockmaker_reveal", "JSONB"),
             ("last_mind_control", "JSONB"),
+            ("last_soul_possession", "JSONB"),
+            ("last_giant_slayer", "JSONB"),
             ("winner_id", "TEXT"),
             ("last_attack", "JSONB"),
         ]:
@@ -1119,12 +1121,24 @@ def _card_effect(card: dict[str, Any] | None, effect_type: str) -> dict[str, Any
     return None
 
 
-def _unit_has_effect(unit: dict[str, Any], catalogue: dict[int, dict[str, Any]], effect_type: str) -> bool:
+def _unit_effect(unit: dict[str, Any], catalogue: dict[int, dict[str, Any]], effect_type: str) -> dict[str, Any] | None:
+    """Return a unit's native or Soul-Possession-granted battlefield effect."""
+    for effect in (unit.get("granted_effects") or []):
+        if (
+            isinstance(effect, dict)
+            and str(effect.get("type", "")).strip().lower() == effect_type
+            and effect.get("enabled", True) is not False
+        ):
+            return effect
     try:
         card = catalogue.get(int(unit.get("card_id", 0)))
     except (TypeError, ValueError):
         card = None
-    return _card_has_effect(card, effect_type)
+    return _card_effect(card, effect_type)
+
+
+def _unit_has_effect(unit: dict[str, Any], catalogue: dict[int, dict[str, Any]], effect_type: str) -> bool:
+    return _unit_effect(unit, catalogue, effect_type) is not None
 
 
 def _turn_duration_seconds(conn, lobby_id: str, player_id: str) -> int:
@@ -1164,13 +1178,30 @@ def _inspiration_settings(card: dict[str, Any] | None) -> tuple[str, int]:
     return stat, amount
 
 
-def _inspiration_attack_amount(card: dict[str, Any] | None) -> int:
-    stat, amount = _inspiration_settings(card)
+def _unit_inspiration_settings(unit: dict[str, Any], catalogue: dict[int, dict[str, Any]]) -> tuple[str, int]:
+    try:
+        card = catalogue.get(int(unit.get("card_id", 0)))
+    except (TypeError, ValueError):
+        card = None
+    effect = _unit_effect(unit, catalogue, "inspiration")
+    if not effect:
+        return "attack", 0
+    stat, amount = _inspiration_settings({
+        **(card or {}),
+        "effects": [effect],
+        "inspiration_stat": effect.get("stat", (card or {}).get("inspiration_stat", "attack")),
+        "inspiration_amount": effect.get("amount", (card or {}).get("inspiration_amount", 1)),
+    })
+    return stat, amount
+
+
+def _unit_inspiration_attack_amount(unit: dict[str, Any], catalogue: dict[int, dict[str, Any]]) -> int:
+    stat, amount = _unit_inspiration_settings(unit, catalogue)
     return amount if stat == "attack" else 0
 
 
-def _inspiration_health_amount(card: dict[str, Any] | None) -> int:
-    stat, amount = _inspiration_settings(card)
+def _unit_inspiration_health_amount(unit: dict[str, Any], catalogue: dict[int, dict[str, Any]]) -> int:
+    stat, amount = _unit_inspiration_settings(unit, catalogue)
     return amount if stat == "health" else 0
 
 
@@ -1192,11 +1223,7 @@ def _sync_inspiration_health_auras(
     for _ in range(len(current_units) + 2):
         total_bonus = 0
         for source in current_units:
-            try:
-                source_card = catalogue.get(int(source.get("card_id", 0)))
-            except (TypeError, ValueError):
-                source_card = None
-            total_bonus += _inspiration_health_amount(source_card)
+            total_bonus += _unit_inspiration_health_amount(source, catalogue)
 
         for unit in current_units:
             old_bonus = max(0, int(unit.get("inspiration_health_bonus_applied", 0) or 0))
@@ -1248,13 +1275,10 @@ def _effective_unit_attack(
     except (TypeError, ValueError):
         base_attack = int(card.get("attack", 0) or 0)
 
-    inspiration_bonus = 0
-    for ally in allies or []:
-        try:
-            ally_card = catalogue.get(int(ally.get("card_id", 0)))
-        except (TypeError, ValueError):
-            ally_card = None
-        inspiration_bonus += _inspiration_attack_amount(ally_card)
+    inspiration_bonus = sum(
+        _unit_inspiration_attack_amount(ally, catalogue)
+        for ally in (allies or [])
+    )
 
     fear_penalty = sum(
         1 for enemy in (enemies or [])
@@ -1273,7 +1297,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "player1_units, player2_units, player1_hero_health, player2_hero_health, last_attack, last_discharge, last_summon, last_resistance_summon, last_ally_shield, last_hero_effects, "
         "player1_turns, player2_turns, player1_hero_ability_used_turn, player2_hero_ability_used_turn, last_hero_ability, "
         "player1_hero_abilities_used, player2_hero_abilities_used, player1_clockmaker_active, player2_clockmaker_active, "
-        "clockmaker_reveal, last_mind_control "
+        "clockmaker_reveal, last_mind_control, last_soul_possession, last_giant_slayer "
         "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
         "ORDER BY created_at DESC LIMIT 1", (user_id, user_id)
     ).fetchone()
@@ -1287,7 +1311,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
      turn_started_at, p1_ready, p2_ready, game_started_at, p1_played, p2_played, p1_last_burn, p2_last_burn, p1_units, p2_units, p1_hero_health, p2_hero_health, last_attack, last_discharge, last_summon, last_resistance_summon, last_ally_shield, last_hero_effects,
      p1_turns, p2_turns, p1_hero_used_turn, p2_hero_used_turn, last_hero_ability,
      p1_hero_abilities_used, p2_hero_abilities_used, p1_clockmaker_active, p2_clockmaker_active,
-     clockmaker_reveal, last_mind_control) = lobby
+     clockmaker_reveal, last_mind_control, last_soul_possession, last_giant_slayer) = lobby
     is_first = user_id == p1_id
     opponent_name = p2_name if is_first else p1_name
     opponent_photo = p2_photo if is_first else p1_photo
@@ -1420,6 +1444,17 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             if not cards:
                 continue
             card = cards[0]
+            granted = [item for item in (unit.get("granted_effects") or []) if isinstance(item, dict) and item.get("enabled", True) is not False]
+            if granted:
+                base_effects = list(card.get("effects") or [])
+                seen_types = {str(item.get("type", "")).lower() for item in base_effects if isinstance(item, dict)}
+                for item in granted:
+                    effect_type = str(item.get("type", "")).lower()
+                    if effect_type and effect_type not in seen_types:
+                        base_effects.append(dict(item))
+                        seen_types.add(effect_type)
+                card["effects"] = base_effects
+            card["has_defender"] = _unit_has_effect(unit, catalogue, "defender")
             card["attack"] = _effective_unit_attack(unit, allies or [], enemies or [], catalogue)
             card["hp"] = int(unit.get("hp", card["hp"]))
             card["unit_instance_id"] = str(unit.get("unit_id") or f"own-{len(result)}-{card_id}")
@@ -1451,6 +1486,17 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
     opponent_played = serialize_played_cards(p2_played if is_first else p1_played)
     # Opponent card health is read from the opponent's persistent unit state.
     for index, (card, unit) in enumerate(zip(opponent_played, opponent_units or [])):
+        granted = [item for item in (unit.get("granted_effects") or []) if isinstance(item, dict) and item.get("enabled", True) is not False]
+        if granted:
+            base_effects = list(card.get("effects") or [])
+            seen_types = {str(item.get("type", "")).lower() for item in base_effects if isinstance(item, dict)}
+            for item in granted:
+                effect_type = str(item.get("type", "")).lower()
+                if effect_type and effect_type not in seen_types:
+                    base_effects.append(dict(item))
+                    seen_types.add(effect_type)
+            card["effects"] = base_effects
+        card["has_defender"] = _unit_has_effect(unit, catalogue, "defender")
         card["unit_instance_id"] = str(unit.get("unit_id") or f"opponent-{index}-{card['id']}")
         card["attack"] = _effective_unit_attack(unit, opponent_units or [], own_units or [], catalogue)
         card["hp"] = int(unit.get("hp", card["hp"]))
@@ -1569,6 +1615,37 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             "source_side": "player" if source_player_id == str(user_id) else "opponent",
         }
 
+    soul_possession_payload = None
+    if isinstance(last_soul_possession, dict) and last_soul_possession.get("event_id"):
+        source_player_id = str(last_soul_possession.get("source_player_id") or "")
+        target_player_id = str(last_soul_possession.get("target_player_id") or "")
+        source_cards = serialize_played_cards([int(last_soul_possession.get("source_card_id") or 0)])
+        if source_cards:
+            soul_possession_payload = {
+                "event_id": last_soul_possession.get("event_id"),
+                "source_side": "player" if source_player_id == str(user_id) else "opponent",
+                "target_side": "player" if target_player_id == str(user_id) else "opponent",
+                "target_unit_id": str(last_soul_possession.get("target_unit_id") or ""),
+                "source_card": source_cards[0],
+            }
+
+    giant_slayer_payload = None
+    if isinstance(last_giant_slayer, dict) and last_giant_slayer.get("event_id"):
+        source_player_id = str(last_giant_slayer.get("source_player_id") or "")
+        target_player_id = str(last_giant_slayer.get("target_player_id") or "")
+        source_cards = serialize_played_cards([int(last_giant_slayer.get("source_card_id") or 0)])
+        victim_cards = serialize_played_cards([int(last_giant_slayer.get("victim_card_id") or 0)])
+        if source_cards and victim_cards:
+            giant_slayer_payload = {
+                "event_id": last_giant_slayer.get("event_id"),
+                "source_side": "player" if source_player_id == str(user_id) else "opponent",
+                "target_side": "player" if target_player_id == str(user_id) else "opponent",
+                "victim_unit_id": str(last_giant_slayer.get("victim_unit_id") or ""),
+                "victim_reborn": bool(last_giant_slayer.get("victim_reborn", False)),
+                "source_card": source_cards[0],
+                "victim_card": victim_cards[0],
+            }
+
     first_name = p1_name if first_player_id == p1_id else p2_name
     player_photo_url, player_photo_media_type = _hero_photo_details(conn, user_id, init_data, catalogue)
     opponent_photo_url, opponent_photo_media_type = _hero_photo_details(conn, opponent_id, init_data, catalogue)
@@ -1597,6 +1674,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "last_hero_ability": last_hero_ability_payload,
         "clockmaker_reveal": clockmaker_reveal_payload,
         "last_mind_control": mind_control_payload,
+        "last_soul_possession": soul_possession_payload,
+        "last_giant_slayer": giant_slayer_payload,
         "deck_remaining": len(own_deck or []), "charges": own_charges,
         "max_charges": own_max, "is_my_turn": turn_player_id == user_id,
         "turn_player_name": p1_name if turn_player_id == p1_id else p2_name,
@@ -1712,6 +1791,7 @@ class PlayCardRequest(BaseModel):
     target_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
     target_enemy_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
     mind_control_target_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
+    soul_possession_target_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
     copy_target_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
     copy_target_side: str | None = Field(default=None, pattern="^(ally|enemy)$")
 
@@ -1991,6 +2071,8 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             ally_shield_effect = _card_effect(card, "grant_ally_shield")
             burn_effect = _card_effect(card, "on_play_burn")
             mind_control_effect = _card_effect(card, "on_play_mind_control")
+            soul_possession_effect = _card_effect(card, "on_play_soul_possession")
+            giant_slayer_effect = _card_effect(card, "on_play_giant_slayer")
             invulnerability_effect = _card_effect(card, "on_play_invulnerability")
             copy_effect = _card_effect(card, "on_play_copy")
             summon_effect = _card_effect(card, "summon")
@@ -2008,9 +2090,9 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 if not summoned_card or not summoned_card.get("stats_available"):
                     raise HTTPException(status_code=409, detail="Для способности «Призыв» не настроена существующая карта с характеристиками. Укажите её через /edit_card [ID] summon_card_id [ID карты].")
 
-            required_slots = 2 if summoned_card else 1
+            required_slots = (1 if summoned_card else 0) if soul_possession_effect else (2 if summoned_card else 1)
             if len(played) + required_slots > 5:
-                message = "Для розыгрыша карты с призывом нужно два свободных места на поле." if summoned_card else "На вашей стороне уже находятся 5 карт."
+                message = "Для розыгрыша карты с призывом нужно два свободных места на поле." if summoned_card and not soul_possession_effect else "На вашей стороне уже находятся 5 карт."
                 raise HTTPException(status_code=409, detail=message)
 
             units = list((units1 if is_p1 else units2) or [])
@@ -2018,6 +2100,9 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             burn_target_unit = None
             mind_control_target_unit = None
             mind_control_event = None
+            soul_possession_target_unit = None
+            soul_possession_event = None
+            giant_slayer_event = None
             if ally_shield_effect:
                 if not payload.target_unit_id:
                     raise HTTPException(status_code=409, detail="Выберите союзную карту, которой нужно дать щит.")
@@ -2052,6 +2137,18 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             elif payload.mind_control_target_unit_id:
                 raise HTTPException(status_code=400, detail="Эта карта не обладает способностью «Контроль разума».")
 
+            if soul_possession_effect:
+                if not payload.soul_possession_target_unit_id:
+                    raise HTTPException(status_code=409, detail="Выберите союзную карту, в которую вселится душа.")
+                soul_possession_target_unit = next(
+                    (unit for unit in units if str(unit.get("unit_id")) == payload.soul_possession_target_unit_id),
+                    None,
+                )
+                if not soul_possession_target_unit:
+                    raise HTTPException(status_code=409, detail="Выбранная союзная карта больше не находится на поле.")
+            elif payload.soul_possession_target_unit_id:
+                raise HTTPException(status_code=400, detail="Эта карта не обладает способностью «Вселение души».")
+
             copy_target_unit = None
             if copy_effect:
                 if not payload.copy_target_unit_id or not payload.copy_target_side:
@@ -2071,7 +2168,8 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
 
             insert_index = min(payload.insert_index, len(played))
             hand.remove(payload.card_id)
-            played.insert(insert_index, payload.card_id)
+            if not soul_possession_effect:
+                played.insert(insert_index, payload.card_id)
             current_turn = int(turns1 if is_p1 else turns2)
             source_unit_id = uuid.uuid4().hex
             source_unit = {
@@ -2103,8 +2201,61 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 # remain attached to their original battlefield instance.
                 source_unit["shield"] = bool(copy_target_unit.get("shield") or _card_has_effect(copied_card, "shield"))
                 source_unit["rebirth_available"] = bool(copy_target_unit.get("rebirth_available", _card_has_effect(copied_card, "rebirth")))
-            units.insert(insert_index, source_unit)
-            played[insert_index] = int(source_unit["card_id"])
+            if not soul_possession_effect:
+                units.insert(insert_index, source_unit)
+                played[insert_index] = int(source_unit["card_id"])
+            else:
+                # Soul Possession is a consumable on-play card: transfer its stats and
+                # permanent battlefield abilities to the selected ally, then discard it.
+                target_unit = soul_possession_target_unit
+                source_attack = max(0, int(source_unit.get("attack", card.get("attack", 0)) or 0))
+                source_health = max(1, int(source_unit.get("max_hp", card.get("hp", 1)) or 1))
+                target_unit["attack"] = max(0, int(target_unit.get("attack", 0) or 0)) + source_attack
+                target_unit["hp"] = max(0, int(target_unit.get("hp", 0) or 0)) + source_health
+                target_unit["max_hp"] = max(1, int(target_unit.get("max_hp", 1) or 1)) + source_health
+                granted_effects = list(target_unit.get("granted_effects") or [])
+                granted_types = {str(item.get("type", "")).lower() for item in granted_effects if isinstance(item, dict)}
+                target_card = catalogue.get(int(target_unit.get("card_id", 0) or 0))
+                if target_card and isinstance(target_card.get("effects"), list):
+                    granted_types.update(
+                        str(item.get("type", "")).lower()
+                        for item in target_card.get("effects", [])
+                        if isinstance(item, dict) and item.get("enabled", True) is not False
+                    )
+                transferred_types = []
+                for raw_effect in (card.get("effects") or []):
+                    if not isinstance(raw_effect, dict) or raw_effect.get("enabled", True) is False:
+                        continue
+                    effect_type = str(raw_effect.get("type", "")).strip().lower()
+                    trigger = str(raw_effect.get("trigger", "")).strip().lower()
+                    # Transfer ongoing abilities only. On-play and match-start effects
+                    # have already resolved (or are not meaningful after match start).
+                    if (not effect_type or effect_type in granted_types or effect_type.startswith("on_play_")
+                            or effect_type in {"summon", "discharge", "clockmaker", "grant_ally_shield", "on_play_soul_possession", "on_play_giant_slayer"}
+                            or trigger in {"on_play", "match_start"}):
+                        continue
+                    copied_effect = dict(raw_effect)
+                    if effect_type == "inspiration":
+                        stat = str(card.get("inspiration_stat", copied_effect.get("stat", "attack")) or "attack")
+                        amount = card.get("inspiration_amount", copied_effect.get("amount", 1))
+                        copied_effect["stat"] = stat
+                        copied_effect["amount"] = amount
+                    granted_effects.append(copied_effect)
+                    granted_types.add(effect_type)
+                    transferred_types.append(effect_type)
+                target_unit["granted_effects"] = granted_effects
+                if "shield" in transferred_types:
+                    target_unit["shield"] = True
+                if "rebirth" in transferred_types:
+                    target_unit["rebirth_available"] = True
+                soul_possession_event = {
+                    "event_id": time.time_ns(),
+                    "source_player_id": str(user_id),
+                    "target_player_id": str(user_id),
+                    "source_card_id": int(source_unit.get("card_id", payload.card_id)),
+                    "target_unit_id": str(target_unit.get("unit_id") or ""),
+                    "transferred_effects": transferred_types,
+                }
 
             ally_shield_event = None
             if ally_shield_effect:
@@ -2116,6 +2267,33 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                     "event_id": time.time_ns(),
                     "owner_id": user_id,
                     "target_unit_id": str(target_unit.get("unit_id")),
+                }
+
+            if giant_slayer_effect and enemy_units:
+                enemy_player_id = str(p2 if is_p1 else p1)
+                enemy_black_lanterns = _player_has_hero_effect(conn, enemy_player_id, catalogue, "hero_black_lanterns")
+                strongest_attack = max(_effective_unit_attack(unit, enemy_units, units, catalogue) for unit in enemy_units)
+                strongest_candidates = [
+                    unit for unit in enemy_units
+                    if _effective_unit_attack(unit, enemy_units, units, catalogue) == strongest_attack
+                ]
+                giant_victim = random.choice(strongest_candidates)
+                victim_card_id = int(giant_victim.get("card_id", 0) or 0)
+                victim_unit_id = str(giant_victim.get("unit_id") or "")
+                giant_victim["hp"] = 0
+                revival = _try_resolve_unit_rebirth(giant_victim, catalogue, enemy_black_lanterns)
+                victim_reborn = bool(revival)
+                if not victim_reborn:
+                    enemy_units = [unit for unit in enemy_units if unit is not giant_victim]
+                giant_slayer_event = {
+                    "event_id": time.time_ns(),
+                    "source_player_id": str(user_id),
+                    "target_player_id": enemy_player_id,
+                    "source_card_id": int(source_unit.get("card_id", payload.card_id)),
+                    "victim_card_id": victim_card_id,
+                    "victim_unit_id": victim_unit_id,
+                    "victim_reborn": victim_reborn,
+                    "victim_attack": strongest_attack,
                 }
 
             if burn_effect and burn_target_unit is not None:
@@ -2153,8 +2331,9 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                     "shield": _card_has_effect(summoned_card, "shield"),
                     "rebirth_available": _card_has_effect(summoned_card, "rebirth"),
                 }
-                played.insert(insert_index + 1, summoned_card_id)
-                units.insert(insert_index + 1, summoned_unit)
+                summon_index = insert_index + (0 if soul_possession_effect else 1)
+                played.insert(summon_index, summoned_card_id)
+                units.insert(summon_index, summoned_unit)
                 summon_event = {
                     "event_id": time.time_ns(),
                     "owner_id": user_id,
@@ -2255,13 +2434,13 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             winner_id = p2 if int(hp1) <= 0 else p1 if int(hp2) <= 0 else None
             if is_p1:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET player1_hand=%s::jsonb, player2_hand=%s::jsonb, player1_deck=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_units=%s::jsonb, player2_units=%s::jsonb, player1_charges=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, player1_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_mind_control=COALESCE(%s::jsonb, last_mind_control), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
-                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp1, hp2, fatigue1, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(mind_control_event) if mind_control_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
+                    "UPDATE miniapp_match_lobbies SET player1_hand=%s::jsonb, player2_hand=%s::jsonb, player1_deck=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_units=%s::jsonb, player2_units=%s::jsonb, player1_charges=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, player1_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_mind_control=COALESCE(%s::jsonb, last_mind_control), last_soul_possession=COALESCE(%s::jsonb, last_soul_possession), last_giant_slayer=COALESCE(%s::jsonb, last_giant_slayer), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp1, hp2, fatigue1, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(mind_control_event) if mind_control_event else None, json.dumps(soul_possession_event) if soul_possession_event else None, json.dumps(giant_slayer_event) if giant_slayer_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
                 )
             else:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET player2_hand=%s::jsonb, player1_hand=%s::jsonb, player2_deck=%s::jsonb, player2_played=%s::jsonb, player1_played=%s::jsonb, player2_units=%s::jsonb, player1_units=%s::jsonb, player2_charges=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player1_hero_health=%s, player2_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_mind_control=COALESCE(%s::jsonb, last_mind_control), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
-                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp2, hp1, fatigue2, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(mind_control_event) if mind_control_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
+                    "UPDATE miniapp_match_lobbies SET player2_hand=%s::jsonb, player1_hand=%s::jsonb, player2_deck=%s::jsonb, player2_played=%s::jsonb, player1_played=%s::jsonb, player2_units=%s::jsonb, player1_units=%s::jsonb, player2_charges=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player1_hero_health=%s, player2_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_mind_control=COALESCE(%s::jsonb, last_mind_control), last_soul_possession=COALESCE(%s::jsonb, last_soul_possession), last_giant_slayer=COALESCE(%s::jsonb, last_giant_slayer), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp2, hp1, fatigue2, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(mind_control_event) if mind_control_event else None, json.dumps(soul_possession_event) if soul_possession_event else None, json.dumps(giant_slayer_event) if giant_slayer_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
                 )
             return {"ok": True, "winner_id": winner_id, "battle": _battle_payload(conn, user_id, payload.init_data, profile) if winner_id is None else None}
     except HTTPException:
