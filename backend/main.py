@@ -747,6 +747,8 @@ def _ensure_matchmaking_schema(conn) -> None:
             ("player2_next_charge_penalty", "INTEGER NOT NULL DEFAULT 0"),
             ("player1_next_charge_bonus", "INTEGER NOT NULL DEFAULT 0"),
             ("player2_next_charge_bonus", "INTEGER NOT NULL DEFAULT 0"),
+            ("player1_clockmaker_active", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("player2_clockmaker_active", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("winner_id", "TEXT"),
             ("last_attack", "JSONB"),
         ]:
@@ -789,8 +791,13 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
     """Shuffle both saved decks and deal the opening two cards exactly once."""
     decks = []
     hands = []
+    clockmaker_flags = []
+    catalogue = {int(item["id"]): item for item in read_card_catalogue()}
     for player_id in (player1_id, player2_id):
         deck = _saved_deck_ids(player_id)
+        # Clockmaker is checked once against the complete saved deck at match setup.
+        # Drawing, playing, or later removing that card does not change the bonus.
+        clockmaker_flags.append(any(_card_has_effect(catalogue.get(int(card_id)), "clockmaker") for card_id in deck))
         random.shuffle(deck)
         hands.append(deck[:2])
         decks.append(deck[2:])
@@ -802,11 +809,13 @@ def _initialize_lobby_state(conn, lobby_id: str, player1_id: str, player2_id: st
         "player1_deck=%s::jsonb, player2_deck=%s::jsonb, player1_hand=%s::jsonb, player2_hand=%s::jsonb, "
         "player1_charges=1, player2_charges=1, player1_max_charges=1, player2_max_charges=1, "
         "player1_turns=CASE WHEN %s=player1_id THEN 1 ELSE 0 END, "
-        "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END, turn_started_at=NULL, "
+        "player2_turns=CASE WHEN %s=player2_id THEN 1 ELSE 0 END, "
+        "player1_clockmaker_active=%s, player2_clockmaker_active=%s, turn_started_at=NULL, "
         "player1_ready=FALSE, player2_ready=FALSE, game_started_at=NULL, player1_played='[]'::jsonb, player2_played='[]'::jsonb, "
         "player1_last_burn=NULL, player2_last_burn=NULL, player1_units='[]'::jsonb, player2_units='[]'::jsonb, player1_hero_health=%s, player2_hero_health=%s, player1_fatigue=0, player2_fatigue=0, player1_hero_ability_used_turn=-1, player2_hero_ability_used_turn=-1, player1_hero_abilities_used='{}'::jsonb, player2_hero_abilities_used='{}'::jsonb, player1_hero_resistance_deaths=0, player2_hero_resistance_deaths=0, winner_id=NULL, last_attack=NULL, last_summon=NULL, last_resistance_summon=NULL, last_ally_shield=NULL, last_hero_effects='[]'::jsonb, last_hero_ability=NULL WHERE lobby_id=%s",
         (first_player_id, first_player_id, json.dumps(decks[0]), json.dumps(decks[1]),
-         json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id, player1_hero_health, player2_hero_health, lobby_id),
+         json.dumps(hands[0]), json.dumps(hands[1]), first_player_id, first_player_id,
+         clockmaker_flags[0], clockmaker_flags[1], player1_hero_health, player2_hero_health, lobby_id),
     )
 
 
@@ -1099,6 +1108,19 @@ def _unit_has_effect(unit: dict[str, Any], catalogue: dict[int, dict[str, Any]],
     return _card_has_effect(card, effect_type)
 
 
+def _turn_duration_seconds(conn, lobby_id: str, player_id: str) -> int:
+    """Return the active turn length for this player (60s, or 75s with Clockmaker at match start)."""
+    row = conn.execute(
+        "SELECT player1_id, player1_clockmaker_active, player2_clockmaker_active "
+        "FROM miniapp_match_lobbies WHERE lobby_id=%s",
+        (lobby_id,),
+    ).fetchone()
+    if not row:
+        return 60
+    has_clockmaker = bool(row[1] if str(player_id) == str(row[0]) else row[2])
+    return 75 if has_clockmaker else 60
+
+
 def _inspiration_settings(card: dict[str, Any] | None) -> tuple[str, int]:
     """Return the configured Inspiration stat and amount. Old cards default to +1 attack."""
     effect = _card_effect(card, "inspiration")
@@ -1231,7 +1253,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "player1_ready, player2_ready, game_started_at, player1_played, player2_played, player1_last_burn, player2_last_burn, "
         "player1_units, player2_units, player1_hero_health, player2_hero_health, last_attack, last_discharge, last_summon, last_resistance_summon, last_ally_shield, last_hero_effects, "
         "player1_turns, player2_turns, player1_hero_ability_used_turn, player2_hero_ability_used_turn, last_hero_ability, "
-        "player1_hero_abilities_used, player2_hero_abilities_used "
+        "player1_hero_abilities_used, player2_hero_abilities_used, player1_clockmaker_active, player2_clockmaker_active "
         "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
         "ORDER BY created_at DESC LIMIT 1", (user_id, user_id)
     ).fetchone()
@@ -1244,7 +1266,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
      p1_deck, p2_deck, p1_hand, p2_hand, p1_charges, p2_charges, p1_max, p2_max,
      turn_started_at, p1_ready, p2_ready, game_started_at, p1_played, p2_played, p1_last_burn, p2_last_burn, p1_units, p2_units, p1_hero_health, p2_hero_health, last_attack, last_discharge, last_summon, last_resistance_summon, last_ally_shield, last_hero_effects,
      p1_turns, p2_turns, p1_hero_used_turn, p2_hero_used_turn, last_hero_ability,
-     p1_hero_abilities_used, p2_hero_abilities_used) = lobby
+     p1_hero_abilities_used, p2_hero_abilities_used, p1_clockmaker_active, p2_clockmaker_active) = lobby
     is_first = user_id == p1_id
     opponent_name = p2_name if is_first else p1_name
     opponent_photo = p2_photo if is_first else p1_photo
@@ -1344,6 +1366,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
     own_turn_count = conn.execute("SELECT player1_turns, player2_turns FROM miniapp_match_lobbies WHERE lobby_id=%s", (lobby_id,)).fetchone()
     current_turn_count = int((own_turn_count[0] if is_first else own_turn_count[1]) or 0)
     opponent_turn_count = int((own_turn_count[1] if is_first else own_turn_count[0]) or 0)
+    own_clockmaker_active = bool(p1_clockmaker_active if is_first else p2_clockmaker_active)
+    active_turn_duration = 75 if bool(p1_clockmaker_active if turn_player_id == p1_id else p2_clockmaker_active) else 60
     player_hero_card = _selected_hero_card(conn, user_id, catalogue)
     opponent_id = p2_id if is_first else p1_id
     opponent_hero_card = _selected_hero_card(conn, opponent_id, catalogue)
@@ -1386,6 +1410,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
             card["rebirth_available"] = bool(unit.get("rebirth_available", _unit_has_effect(unit, catalogue, "rebirth")))
             card["rebirth_event_id"] = unit.get("rebirth_event_id")
             card["black_lantern_event_id"] = unit.get("black_lantern_event_id")
+            mind_control_skip_turn = int(unit.get("mind_control_skip_turn", -1) if unit.get("mind_control_skip_turn") is not None else -1)
+            card["mind_control_skip_active"] = mind_control_skip_turn == current_turn_count
             attack_count = int(unit.get("attack_count", 0)) if int(unit.get("attacked_turn", -1)) == current_turn_count else 0
             max_attacks = 2 if _unit_has_effect(unit, catalogue, "double_attack") else 1
             card["attacks_remaining"] = max(0, max_attacks - attack_count)
@@ -1396,6 +1422,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
                 int(card.get("attack", 0) or 0) > 0
                 and (has_speed or int(unit.get("summoned_turn", 0)) < current_turn_count)
                 and attack_count < max_attacks
+                and mind_control_skip_turn != current_turn_count
             )
             result.append(card)
         return result
@@ -1413,6 +1440,8 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         card["rebirth_available"] = bool(unit.get("rebirth_available", _unit_has_effect(unit, catalogue, "rebirth")))
         card["rebirth_event_id"] = unit.get("rebirth_event_id")
         card["black_lantern_event_id"] = unit.get("black_lantern_event_id")
+        mind_control_skip_turn = int(unit.get("mind_control_skip_turn", -1) if unit.get("mind_control_skip_turn") is not None else -1)
+        card["mind_control_skip_active"] = mind_control_skip_turn == opponent_turn_count
     own_last_burn = p1_last_burn if is_first else p2_last_burn
     last_burn_payload = None
     if isinstance(own_last_burn, dict) and own_last_burn.get("card_id") is not None:
@@ -1443,6 +1472,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
                 "dodge_unit_ids": last_attack.get("dodge_unit_ids", []),
                 "mercenary_unit_ids": last_attack.get("mercenary_unit_ids", []),
                 "rebirth_unit_ids": last_attack.get("rebirth_unit_ids", []),
+                "area_damage_unit_ids": last_attack.get("area_damage_unit_ids", []),
             }
     last_hero_ability_payload = None
     if isinstance(last_hero_ability, dict):
@@ -1506,7 +1536,9 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "game_started": game_started_at is not None,
         "both_players_ready": bool(p1_ready and p2_ready),
         "turn_started_at": float(turn_started_at or 0),
-        "turn_seconds_remaining": max(0, 60 - int(time.time() - float(turn_started_at or time.time()))) if game_started_at is not None else 60,
+        "turn_duration_seconds": active_turn_duration,
+        "clockmaker_active": own_clockmaker_active,
+        "turn_seconds_remaining": max(0, active_turn_duration - int(time.time() - float(turn_started_at or time.time()))) if game_started_at is not None else active_turn_duration,
     }
 
 
@@ -1611,6 +1643,7 @@ class PlayCardRequest(BaseModel):
     insert_index: int = Field(ge=0, le=5)
     target_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
     target_enemy_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
+    mind_control_target_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
     copy_target_unit_id: str | None = Field(default=None, min_length=1, max_length=80)
     copy_target_side: str | None = Field(default=None, pattern="^(ally|enemy)$")
 
@@ -1863,7 +1896,8 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 raise HTTPException(status_code=409, detail="Матч ещё не начался.")
             if turn_player != user_id:
                 raise HTTPException(status_code=409, detail="Разыгрывать карты можно только в свой ход.")
-            if turn_started_at and time.time() - float(turn_started_at) >= 60:
+            turn_duration = _turn_duration_seconds(conn, lobby_id, user_id)
+            if turn_started_at and time.time() - float(turn_started_at) >= turn_duration:
                 raise HTTPException(status_code=409, detail="Время вашего хода закончилось.")
             is_p1 = user_id == p1
             hand = list((h1 if is_p1 else h2) or [])
@@ -1885,6 +1919,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
 
             ally_shield_effect = _card_effect(card, "grant_ally_shield")
             burn_effect = _card_effect(card, "on_play_burn")
+            mind_control_effect = _card_effect(card, "on_play_mind_control")
             invulnerability_effect = _card_effect(card, "on_play_invulnerability")
             copy_effect = _card_effect(card, "on_play_copy")
             summon_effect = _card_effect(card, "summon")
@@ -1910,6 +1945,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             units = list((units1 if is_p1 else units2) or [])
             enemy_units = list((units2 if is_p1 else units1) or [])
             burn_target_unit = None
+            mind_control_target_unit = None
             if ally_shield_effect:
                 if not payload.target_unit_id:
                     raise HTTPException(status_code=409, detail="Выберите союзную карту, которой нужно дать щит.")
@@ -1930,6 +1966,19 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                         raise HTTPException(status_code=409, detail="Выбранная карта противника больше не находится на поле.")
             elif payload.target_enemy_unit_id:
                 raise HTTPException(status_code=400, detail="Эта карта не может накладывать Ожог.")
+
+            if mind_control_effect:
+                if enemy_units and not payload.mind_control_target_unit_id:
+                    raise HTTPException(status_code=409, detail="Выберите карту противника, которая пропустит следующий ход.")
+                if payload.mind_control_target_unit_id:
+                    mind_control_target_unit = next(
+                        (unit for unit in enemy_units if str(unit.get("unit_id")) == payload.mind_control_target_unit_id),
+                        None,
+                    )
+                    if not mind_control_target_unit:
+                        raise HTTPException(status_code=409, detail="Выбранная карта противника больше не находится на поле.")
+            elif payload.mind_control_target_unit_id:
+                raise HTTPException(status_code=400, detail="Эта карта не обладает способностью «Контроль разума».")
 
             copy_target_unit = None
             if copy_effect:
@@ -2006,6 +2055,10 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 burn_target_unit["burn_remaining"] = burn_duration
                 burn_target_unit["burn_damage"] = burn_damage
                 burn_target_unit["burn_source_unit_id"] = source_unit_id
+
+            if mind_control_effect and mind_control_target_unit is not None:
+                enemy_turn_count = int(turns2 if is_p1 else turns1)
+                mind_control_target_unit["mind_control_skip_turn"] = enemy_turn_count + 1
 
             summon_event = None
             if summoned_card is not None and summoned_card_id is not None:
@@ -2160,7 +2213,8 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
              turns1, turns2, hp1, hp2) = row
             if started is None or turn_player != user_id:
                 raise HTTPException(status_code=409, detail="Атаковать можно только во время своего хода.")
-            if turn_started and time.time() - float(turn_started) >= 60:
+            turn_duration = _turn_duration_seconds(conn, lobby_id, user_id)
+            if turn_started and time.time() - float(turn_started) >= turn_duration:
                 raise HTTPException(status_code=409, detail="Время вашего хода закончилось.")
             is_p1 = user_id == p1
             own = list((units1 if is_p1 else units2) or [])
@@ -2202,6 +2256,8 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
             max_attacks = 2 if has_double_attack else 1
             if previous_attack_count >= max_attacks:
                 raise HTTPException(status_code=409, detail="Эта карта уже использовала все атаки в текущий ход.")
+            if int(attacker.get("mind_control_skip_turn", -1) if attacker.get("mind_control_skip_turn") is not None else -1) == turn_no:
+                raise HTTPException(status_code=409, detail="Эта карта находится под «Контролем разума» и пропускает текущий ход.")
             # Defender is a continuous battlefield rule: while any enemy defender survives,
             # attacks may target only one of those defender units.
             defending_units = [unit for unit in enemy if _unit_has_effect(unit, catalogue, "defender")]
@@ -2277,25 +2333,35 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                     raise HTTPException(status_code=409, detail="Целевая карта уже покинула поле боя.")
                 defender_attack = _effective_unit_attack(target, enemy, own, catalogue)
                 target_has_poison = _unit_has_effect(target, catalogue, "poison")
-                # Poison works in both directions: the attacking unit's poison applies
-                # to its target, and the defending unit's poison applies on retaliation.
-                # Existing damage handling still resolves every protection first:
-                # Invulnerability prevents the hit, Acrobat can dodge, Shield absorbs
-                # the first hit, and Rebirth can rescue the unit once.
-                target_damage = max(1, int(target.get("hp", 0) or 0)) if attacker_has_poison else attack_value
-                apply_unit_damage(target, target_damage, target_turn_no, enemy_black_lanterns)
+                # Area Damage hits the selected card and the immediately adjacent
+                # cards in the opponent's current lane order. Neighbours do not retaliate.
+                area_damage_unit_ids = []
+                if _unit_has_effect(attacker, catalogue, "area_damage"):
+                    target_index = next(index for index, unit in enumerate(enemy) if unit is target)
+                    hit_targets = enemy[max(0, target_index - 1):min(len(enemy), target_index + 2)]
+                    area_damage_unit_ids = [str(unit.get("unit_id")) for unit in hit_targets if unit is not target]
+                else:
+                    hit_targets = [target]
+
+                # Poison, Shield, Invulnerability, Acrobat, Rebirth and Black Lanterns
+                # are resolved independently for every card caught in the area hit.
+                for hit_target in list(hit_targets):
+                    hit_damage = max(1, int(hit_target.get("hp", 0) or 0)) if attacker_has_poison else attack_value
+                    apply_unit_damage(hit_target, hit_damage, target_turn_no, enemy_black_lanterns)
+                    if int(hit_target.get("hp", 0) or 0) <= 0:
+                        if _unit_has_effect(attacker, catalogue, "mercenary"):
+                            attacker["attack"] = int(attacker.get("attack", attack_value)) + 1
+                            attacker["hp"] = int(attacker.get("hp", 0)) + 1
+                            attacker["max_hp"] = int(attacker.get("max_hp", attacker["hp"] - 1)) + 1
+                            mercenary_card_ids.append(int(attacker.get("card_id", 0)))
+                            mercenary_unit_ids.append(str(attacker.get("unit_id")))
+                enemy = [unit for unit in enemy if int(unit.get("hp", 0) or 0) > 0]
+                enemy_ids = [int(unit.get("card_id", 0)) for unit in enemy]
+
+                # Only the originally selected target returns the normal combat hit.
                 retaliation_damage = max(1, int(attacker.get("hp", 0) or 0)) if target_has_poison else defender_attack
                 apply_unit_damage(attacker, retaliation_damage, turn_no, own_black_lanterns)
-                if int(target["hp"]) <= 0:
-                    if _unit_has_effect(attacker, catalogue, "mercenary"):
-                        attacker["attack"] = int(attacker.get("attack", attack_value)) + 1
-                        attacker["hp"] = int(attacker.get("hp", 0)) + 1
-                        attacker["max_hp"] = int(attacker.get("max_hp", attacker["hp"] - 1)) + 1
-                        mercenary_card_ids.append(int(attacker.get("card_id", 0)))
-                        mercenary_unit_ids.append(str(attacker.get("unit_id")))
-                    enemy = [u for u in enemy if u is not target]
-                    enemy_ids = [int(u["card_id"]) for u in enemy]
-                if int(attacker["hp"]) <= 0:
+                if int(attacker.get("hp", 0) or 0) <= 0:
                     own = [u for u in own if u is not attacker]
                     own_ids = [int(u["card_id"]) for u in own]
             own = _sync_inspiration_health_auras(own, catalogue, own_black_lanterns)
@@ -2325,6 +2391,7 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                 "mercenary_unit_ids": mercenary_unit_ids,
                 "rebirth_unit_ids": rebirth_unit_ids,
                 "black_lantern_unit_ids": [str(unit.get("unit_id")) for unit in own + enemy if unit.get("black_lantern_event_id")],
+                "area_damage_unit_ids": area_damage_unit_ids if payload.target_type == "card" else [],
             }
             if is_p1:
                 conn.execute("UPDATE miniapp_match_lobbies SET player1_units=%s::jsonb, player2_units=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, winner_id=%s, last_attack=%s::jsonb, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
@@ -2370,7 +2437,8 @@ def use_hero_ability(payload: HeroAbilityRequest) -> dict[str, Any]:
                 raise HTTPException(status_code=409, detail="Способности героя доступны после начала матча.")
             if turn_player != user_id:
                 raise HTTPException(status_code=409, detail="Использовать способность можно только в свой ход.")
-            if turn_started_at and time.time() - float(turn_started_at) >= 60:
+            turn_duration = _turn_duration_seconds(conn, lobby_id, user_id)
+            if turn_started_at and time.time() - float(turn_started_at) >= turn_duration:
                 raise HTTPException(status_code=409, detail="Время вашего хода закончилось.")
 
             is_p1 = user_id == p1
@@ -2653,7 +2721,8 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
             (lobby_id, p1, p2, turn_player, d1, d2, h1, h2, m1, m2, t1, t2, turn_started_at, game_started_at, hp1, hp2, fatigue1, fatigue2, penalty1, penalty2, units1, units2, bonus1, bonus2, first_player_id) = lobby
             if game_started_at is None:
                 raise HTTPException(status_code=409, detail="Ожидаем подключения второго игрока.")
-            timed_out = bool(turn_started_at and time.time() - float(turn_started_at) >= 60)
+            current_turn_duration = _turn_duration_seconds(conn, lobby_id, turn_player)
+            timed_out = bool(turn_started_at and time.time() - float(turn_started_at) >= current_turn_duration)
             if turn_player != user_id and not timed_out:
                 raise HTTPException(status_code=409, detail="Сейчас ход противника.")
             if turn_player == user_id and not timed_out and getattr(payload, "timeout_only", False):
@@ -2690,6 +2759,9 @@ def end_battle_turn(payload: MatchmakingRequest) -> dict[str, Any]:
                 expires_after = ending_unit.get("invulnerable_until_turn")
                 if expires_after is not None and ending_turn_no >= int(expires_after):
                     ending_unit.pop("invulnerable_until_turn", None)
+                mind_control_skip_turn = ending_unit.get("mind_control_skip_turn")
+                if mind_control_skip_turn is not None and ending_turn_no >= int(mind_control_skip_turn):
+                    ending_unit.pop("mind_control_skip_turn", None)
             turn_catalogue = {item["id"]: item for item in read_card_catalogue()}
             next_player_black_lanterns = _player_has_hero_effect(conn, next_player, turn_catalogue, "hero_black_lanterns")
             transform_event_id = time.time_ns()
