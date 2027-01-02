@@ -490,6 +490,27 @@ export default function App() {
   const readyLobbyRef = useRef('');
   const searchStartedAt = useRef<number | null>(null);
   const matchPollRef = useRef<number | null>(null);
+  // Prevent stale matchmaking snapshots from overwriting a newer battle action.
+  // Poll requests are single-flight, and any poll started before a mutation is discarded.
+  const battleSnapshotEpochRef = useRef(0);
+  const battleMutationsInFlightRef = useRef(0);
+  const lastAppliedBattleMutationRef = useRef(0);
+  const beginBattleMutation = () => {
+    battleMutationsInFlightRef.current += 1;
+    battleSnapshotEpochRef.current += 1;
+    return battleSnapshotEpochRef.current;
+  };
+  const applyBattleMutationSnapshot = (token: number, nextBattle: BattleInfo | null | undefined) => {
+    if (nextBattle && token >= lastAppliedBattleMutationRef.current) {
+      lastAppliedBattleMutationRef.current = token;
+      setBattleInfo(nextBattle);
+    }
+  };
+  const finishBattleMutation = () => {
+    battleMutationsInFlightRef.current = Math.max(0, battleMutationsInFlightRef.current - 1);
+    // Invalidate every snapshot request that may have overlapped this mutation.
+    battleSnapshotEpochRef.current += 1;
+  };
 
   useEffect(() => () => {
     if (handPressTimerRef.current !== null) window.clearTimeout(handPressTimerRef.current);
@@ -728,13 +749,14 @@ export default function App() {
   const endBattleTurn = async (timedOut = false) => {
     if (!battleInfo || battleInfo.is_spectator || (!battleInfo.is_my_turn && !timedOut) || turnSubmitting) return;
     setTurnSubmitting(true);
+    const mutationToken = beginBattleMutation();
     try {
       const body = await postMatchmaking('/api/matchmaking/end-turn');
-      if (body.battle) setBattleInfo(body.battle);
+      applyBattleMutationSnapshot(mutationToken, body.battle);
       timeoutTriggeredRef.current = false;
     } catch (error) {
       setMatchError(error instanceof Error ? error.message : 'Не удалось передать ход.');
-    } finally { setTurnSubmitting(false); }
+    } finally { finishBattleMutation(); setTurnSubmitting(false); }
   };
 
   const submitBattleCard = async (cardId: number, insertIndex: number, targetUnitId?: string, targetEnemyUnitId?: string, copyTargetUnitId?: string, copyTargetSide?: 'ally' | 'enemy', mindControlTargetUnitId?: string, soulPossessionTargetUnitId?: string) => {
@@ -752,6 +774,7 @@ export default function App() {
     setPlayingCard(true);
     setPreviewCard(null);
     setMatchError('');
+    const mutationToken = beginBattleMutation();
     try {
       const body = await postMatchmaking('/api/matchmaking/play-card', {
         card_id: cardId,
@@ -762,10 +785,11 @@ export default function App() {
         ...(soulPossessionTargetUnitId ? { soul_possession_target_unit_id: soulPossessionTargetUnitId } : {}),
         ...(copyTargetUnitId && copyTargetSide ? { copy_target_unit_id: copyTargetUnitId, copy_target_side: copyTargetSide } : {}),
       });
-      if (body.battle) setBattleInfo(body.battle);
+      applyBattleMutationSnapshot(mutationToken, body.battle);
     } catch (error) {
       setMatchError(error instanceof Error ? error.message : 'Не удалось разыграть карту.');
     } finally {
+      finishBattleMutation();
       setPlayingCard(false);
       setPendingPlay(null);
       setDraggingCardId(null); setDraggingHandKey(null);
@@ -846,6 +870,7 @@ export default function App() {
     const attackerCard = battleInfo.played_cards.find((item) => item.unit_instance_id === attackingUnitId);
     if (!attackerCard) return;
     setAttackAnimating(true);
+    const mutationToken = beginBattleMutation();
     try {
       const body = await postMatchmaking('/api/matchmaking/attack', {
         attacker_card_id: attackerCard.id,
@@ -854,7 +879,7 @@ export default function App() {
         ...(target.id ? { target_card_id: target.id } : {}),
         ...(target.unitId ? { target_unit_id: target.unitId } : {}),
       });
-      if (body.battle) setBattleInfo(body.battle);
+      applyBattleMutationSnapshot(mutationToken, body.battle);
       if (body.winner_id) {
         const winnerId = body.winner_id;
         setBattleInfo((current) => current ? ({ ...current, ...(body.winner_id === screenPlayerIdRef.current ? { opponent: { ...current.opponent, health: 0 } } : { player: { ...current.player, health: 0 } }) }) : current);
@@ -863,6 +888,7 @@ export default function App() {
     } catch (error) {
       setMatchError(error instanceof Error ? error.message : 'Не удалось атаковать цель.');
     } finally {
+      finishBattleMutation();
       setAttackingUnitId(null); setAttackTarget(null); setDragPosition(null);
       window.setTimeout(() => setAttackAnimating(false), 350);
     }
@@ -871,6 +897,7 @@ export default function App() {
   const submitDefaultHeroAbility = async (target: { type: 'card' | 'hero'; id?: number; unitId?: string }) => {
     if (!battleInfo || battleInfo.is_spectator || !battleInfo.is_my_turn || !battleInfo.player.hero_ability?.can_use || heroAbilitySubmitting) return;
     setHeroAbilitySubmitting(true);
+    const mutationToken = beginBattleMutation();
     try {
       const body = await postMatchmaking('/api/matchmaking/hero-ability', {
         ability_id: 'dc_pd_shot',
@@ -878,7 +905,7 @@ export default function App() {
         ...(target.id ? { target_card_id: target.id } : {}),
         ...(target.unitId ? { target_unit_id: target.unitId } : {}),
       });
-      if (body.battle) setBattleInfo(body.battle);
+      applyBattleMutationSnapshot(mutationToken, body.battle);
       if (body.winner_id) {
         const winnerId = body.winner_id;
         setBattleInfo((current) => current ? ({ ...current, ...(body.winner_id === screenPlayerIdRef.current ? { opponent: { ...current.opponent, health: 0 } } : { player: { ...current.player, health: 0 } }) }) : current);
@@ -887,6 +914,7 @@ export default function App() {
     } catch (error) {
       setMatchError(error instanceof Error ? error.message : 'Не удалось использовать способность героя.');
     } finally {
+      finishBattleMutation();
       setHeroAbilitySubmitting(false);
     }
   };
@@ -895,9 +923,10 @@ export default function App() {
     const ability = battleInfo?.player.hero_abilities?.find((item) => item.id === abilityId);
     if (!battleInfo || battleInfo.is_spectator || !battleInfo.is_my_turn || !ability?.can_use || heroAbilitySubmitting) return;
     setHeroAbilitySubmitting(true);
+    const mutationToken = beginBattleMutation();
     try {
       const body = await postMatchmaking('/api/matchmaking/hero-ability', { ability_id: abilityId, target_type: 'none' });
-      if (body.battle) setBattleInfo(body.battle);
+      applyBattleMutationSnapshot(mutationToken, body.battle);
       if (body.winner_id) {
         const winnerId = body.winner_id;
         if (!resultTimerStartedRef.current) { resultTimerStartedRef.current = true; window.setTimeout(() => setGameResult(winnerId === screenPlayerIdRef.current ? 'win' : 'loss'), 900); }
@@ -905,6 +934,7 @@ export default function App() {
     } catch (error) {
       setMatchError(error instanceof Error ? error.message : 'Не удалось использовать способность героя.');
     } finally {
+      finishBattleMutation();
       setHeroAbilitySubmitting(false);
     }
   };
@@ -1515,28 +1545,39 @@ export default function App() {
   useEffect(() => {
     if (view !== 'battle' || battleInfo?.is_spectator) return;
     let stopped = false;
+    let pollInFlight = false;
     const check = async () => {
+      // Do not overlap status requests: slow mobile responses can otherwise arrive
+      // out of order and briefly restore a card removed by a newer attack.
+      if (stopped || pollInFlight || battleMutationsInFlightRef.current > 0) return;
+      pollInFlight = true;
+      const requestEpoch = battleSnapshotEpochRef.current;
       try {
         const body = await postMatchmaking('/api/matchmaking/status');
-        if (!stopped && body.status === 'finished') {
+        const snapshotIsCurrent = !stopped
+          && requestEpoch === battleSnapshotEpochRef.current
+          && battleMutationsInFlightRef.current === 0;
+        if (!snapshotIsCurrent) return;
+        if (body.status === 'finished') {
           if (body.winner_id) {
             const winnerId = body.winner_id;
             setBattleInfo((current) => current ? ({ ...current, ...(body.winner_id === screenPlayerIdRef.current ? { opponent: { ...current.opponent, health: 0 } } : { player: { ...current.player, health: 0 } }) }) : current);
             if (!resultTimerStartedRef.current) { resultTimerStartedRef.current = true; window.setTimeout(() => setGameResult(winnerId === screenPlayerIdRef.current ? 'win' : 'loss'), 2850); }
           }
           else { setView('home'); setBattleInfo(null); setMatchStatus('idle'); }
-        } else if (!stopped && body.status === 'matched' && body.battle) {
+        } else if (body.status === 'matched' && body.battle) {
           setBattleInfo(body.battle);
           if (!body.battle.game_started) {
             void postMatchmaking('/api/matchmaking/ready').then((readyBody) => {
-              if (!stopped && readyBody.battle) setBattleInfo(readyBody.battle);
+              if (!stopped && requestEpoch === battleSnapshotEpochRef.current && battleMutationsInFlightRef.current === 0 && readyBody.battle) setBattleInfo(readyBody.battle);
             }).catch(() => { /* retry on the next status poll */ });
           }
         }
       } catch { /* a temporary polling error must not close the battlefield */ }
+      finally { pollInFlight = false; }
     };
     void check();
-    const timer = window.setInterval(check, 2000);
+    const timer = window.setInterval(() => { void check(); }, 2000);
     return () => { stopped = true; window.clearInterval(timer); };
   }, [view, initData, battleInfo?.is_spectator]);
 
