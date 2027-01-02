@@ -2381,21 +2381,53 @@ export default function App() {
         </div>
       )}
 
+      {inspectedHeroAbility && view !== 'battle' && <div className="hero-ability-inspection-tooltip" role="status" aria-live="polite">
+        <div className="hero-ability-inspection-icon">{inspectedHeroAbility.icon}</div>
+        <h3>{inspectedHeroAbility.name}</h3>
+        <span className="hero-ability-inspection-kind">{inspectedHeroAbility.kind || (inspectedHeroAbility.passive ? 'ПАССИВНАЯ СПОСОБНОСТЬ' : `АКТИВНАЯ · ${inspectedHeroAbility.cost} ⚡`)}</span>
+        <p>{inspectedHeroAbility.description}</p>
+      </div>}
+
       {selectedCard && (
-        <div className="card-modal-backdrop" role="presentation" onClick={() => setSelectedCard(null)}>
-          <section className={`card-modal${getRarityFrameClass(selectedCard.rarity)}`} role="dialog" aria-modal="true" aria-label={`Карточка ${selectedCard.title}`} onClick={(event) => event.stopPropagation()}>
-            <button className="card-modal-close" type="button" onClick={() => setSelectedCard(null)} aria-label="Закрыть">×</button>
+        <div className="card-modal-backdrop battle-card-inspection-backdrop" role="presentation" onClick={() => { setSelectedCard(null); endHeroAbilityInspection(); }}>
+          <section className={`card-modal battle-card-inspection${getRarityFrameClass(selectedCard.rarity)}`} role="dialog" aria-modal="true" aria-label={`Карта ${selectedCard.title}`} onClick={(event) => event.stopPropagation()}>
+            <button className="card-modal-close" type="button" onClick={() => { setSelectedCard(null); endHeroAbilityInspection(); }} aria-label="Закрыть подробный просмотр">×</button>
             <div className="card-modal-artwork">
               {selectedCard.media_type === 'animation' && (selectedCard.image_url.startsWith('/api/cards/') || /\.(mp4|webm|mov)(\?|$)/i.test(selectedCard.image_url)) ? (
                 <video src={selectedCard.image_url} autoPlay muted loop playsInline />
-              ) : <CardMedia src={selectedCard.image_url} mediaType={selectedCard.media_type} alt={selectedCard.title} />}
+              ) : <CardMedia src={selectedCard.image_url} mediaType={selectedCard.media_type} alt={selectedCard.title} draggable={false} />}
               {selectedCard.value !== undefined && <div className="card-stat-badge card-stat-cost"><span>⚡</span><b>{selectedCard.value}</b></div>}
               {selectedCard.attack !== undefined && <div className="card-stat-badge card-stat-attack"><span>⚔</span><b>{selectedCard.attack}</b></div>}
               {selectedCard.hp !== undefined && <div className="card-stat-badge card-stat-health"><span>♥</span><b>{selectedCard.hp}</b></div>}
               <h2 className="card-modal-title">{selectedCard.title}</h2>
               <div className="card-modal-ability-panel">
                 {getCardAbilityDescriptions(selectedCard.effects).length > 0 ? getCardAbilityDescriptions(selectedCard.effects).map((ability) => (
-                  <div className={`card-modal-ability-row ability-${ability.type}`} key={`${selectedCard.id}-${ability.name}`}><b>{ability.icon} {ability.name}</b></div>
+                  <button
+                    type="button"
+                    className={`card-modal-ability-row battle-card-ability-inspect ability-${ability.type}`}
+                    key={`${selectedCard.id}-${ability.name}`}
+                    title="Удерживайте, чтобы прочитать подробное описание"
+                    onPointerDown={(event) => {
+                      event.preventDefault();
+                      const definition = ABILITY_DICTIONARY.find((item) => item.type === ability.type);
+                      const descriptionParts = [
+                        definition?.description || ability.description,
+                        (ability.type === 'inspiration' || ability.type === 'summon' || ability.type === 'hero_resistance') ? ability.description : '',
+                        definition?.timing,
+                      ].filter((part, index, parts) => Boolean(part) && parts.indexOf(part) === index);
+                      beginHeroAbilityInspection({
+                        name: ability.name,
+                        icon: ability.icon,
+                        description: descriptionParts.join('\n\n') || ability.description,
+                        kind: 'ПОДРОБНОЕ ОПИСАНИЕ СПОСОБНОСТИ',
+                      });
+                    }}
+                    onPointerUp={endCardAbilityInspection}
+                    onPointerLeave={endCardAbilityInspection}
+                    onPointerCancel={endCardAbilityInspection}
+                    onContextMenu={(event) => event.preventDefault()}
+                    aria-label={`Удерживайте, чтобы прочитать описание способности ${ability.name}`}
+                  ><b>{ability.icon} {ability.name}</b></button>
                 )) : <span className="card-modal-no-ability">Нет способностей</span>}
               </div>
             </div>
