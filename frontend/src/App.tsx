@@ -54,6 +54,7 @@ type BattleInfo = {
   last_mind_control?: { event_id: number; target_side: 'player' | 'opponent'; target_unit_id: string; source_side: 'player' | 'opponent' } | null;
   last_soul_possession?: { event_id: number; source_side: 'player' | 'opponent'; target_side: 'player' | 'opponent'; target_unit_id: string; source_card: BattleCard } | null;
   last_giant_slayer?: { event_id: number; source_side: 'player' | 'opponent'; target_side: 'player' | 'opponent'; victim_unit_id: string; victim_reborn: boolean; source_card: BattleCard; victim_card: BattleCard } | null;
+  last_luck?: { event_id: number; source_side: 'player' | 'opponent'; lucky: boolean; attack_before: number; hp_before: number; attack_after: number; hp_after: number; source_card: BattleCard } | null;
   game_started: boolean;
   both_players_ready: boolean;
   last_burned_card?: (BattleCard & { event_id: number }) | null;
@@ -201,6 +202,8 @@ const ABILITY_DICTIONARY = [
   { type: 'on_play_mind_control', name: 'Контроль разума', icon: '🧠', description: 'При розыгрыше выберите карту противника. Она пропустит свой следующий ход и не сможет атаковать в этот ход.', timing: 'Срабатывает один раз сразу после розыгрыша; выбранная карта пропускает ближайший следующий ход своего владельца.' },
   { type: 'on_play_soul_possession', name: 'Вселение души', icon: '👻', description: 'При розыгрыше выберите союзную карту. Она получает атаку и здоровье этой карты, а также её постоянные способности. Разыгранная карта не остаётся на поле.', timing: 'Срабатывает один раз при розыгрыше. Передаются характеристики и постоянные способности; другие эффекты при розыгрыше повторно не запускаются.' },
   { type: 'on_play_giant_slayer', name: 'Убийца великанов', icon: '🗡️', description: 'При розыгрыше мгновенно уничтожает случайную карту противника с наибольшей атакой.', timing: 'Срабатывает один раз при розыгрыше. При равной максимальной атаке цель выбирается случайно.' },
+  { type: 'on_play_luck', name: 'Удача', icon: '🪙', description: 'При розыгрыше подбрасывает монету: с вероятностью 50% атака и здоровье карты удваиваются, а с вероятностью 50% делятся пополам с округлением вверх.', timing: 'Срабатывает один раз при розыгрыше. Результат определяется сервером и одинаков для обоих игроков.' },
+  { type: 'shield_piercing', name: 'Пробитие щитов', icon: '💠', description: 'Атаки этой карты наносят урон здоровью вражеских карт, даже если на них действует Щит. Щит не поглощает такой удар.', timing: 'Постоянный эффект: действует при каждой атаке этой карты по вражеской карте. Не обходит Неуязвимость и уклонение Акробата.' },
   { type: 'hero_explosion', name: 'Взрыв', icon: '💣', description: 'За 2 заряда наносит 1 урон всем картам противника.', timing: 'Активная способность героя. Используется нажатием на кнопку над рамкой героя, один раз за ход.' },
   { type: 'hero_black_lanterns', name: 'Чёрные фонари', icon: '🖐', description: 'Все ваши карты при получении смертельного урона имеют 50% шанс возродиться с 1 здоровьем.', timing: 'Пассивная способность героя: действует постоянно и не требует зарядов.' },
   { type: 'hero_solar_energy', name: 'Энергия солнца', icon: '☀️', description: 'За 3 заряда все ваши карты на поле получают +1 к атаке и +1 к здоровью.', timing: 'Активная способность героя. Используется нажатием на кнопку над рамкой героя, один раз за ход.' },
@@ -242,6 +245,8 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
       else if (type === 'on_play_mind_control') badge = '▶ КОНТРОЛЬ РАЗУМА';
       else if (type === 'on_play_soul_possession') badge = '▶ ВСЕЛЕНИЕ ДУШИ';
       else if (type === 'on_play_giant_slayer') badge = '▶ УБИЙЦА ВЕЛИКАНОВ';
+      else if (type === 'on_play_luck') badge = '▶ УДАЧА';
+      else if (type === 'shield_piercing') badge = '💠 ПРОБИТИЕ ЩИТОВ';
       else if (type === 'clockmaker') badge = '⏱ ЧАСОВЩИК';
       else if (type === 'area_damage') badge = '💥 УРОН ПО ОБЛАСТИ';
       else if (type === 'inspiration') badge = '✨';
@@ -273,6 +278,8 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
         on_play_mind_control: 'Выберите карту противника: она пропустит следующий ход и не сможет атаковать.',
         on_play_soul_possession: 'Выберите союзную карту: она получит атаку, здоровье и постоянные способности этой карты. Сама карта исчезнет после вселения.',
         on_play_giant_slayer: 'При розыгрыше уничтожает карту противника с наибольшей атакой. При равенстве цель выбирается случайно.',
+        on_play_luck: 'При розыгрыше бросает монету: 50% — атака и здоровье удваиваются, 50% — делятся пополам с округлением вверх.',
+        shield_piercing: 'Атаки этой карты проходят сквозь Щит и наносят урон здоровью. Не обходит Неуязвимость и уклонение Акробата.',
         hero_explosion: 'За 2 заряда наносит 1 урон всем картам противника.',
         hero_black_lanterns: 'Ваши карты имеют 50% шанс возродиться с 1 здоровьем после смертельного урона.',
         hero_solar_energy: 'За 3 заряда ваши карты получают +1 к атаке и +1 к здоровью.',
@@ -300,7 +307,7 @@ function getCardAbilityDescriptions(effects?: Array<{ type?: string; enabled?: b
 function getBattlefieldPassiveAbilityLabels(card: BattleCard) {
   const permanentTypes = new Set([
     'defender', 'double_attack', 'speed', 'fear', 'poison', 'inspiration',
-    'rebirth', 'acrobat', 'transformation', 'mercenary', 'venom', 'regeneration', 'shield', 'clockmaker', 'area_damage',
+    'rebirth', 'acrobat', 'transformation', 'mercenary', 'venom', 'regeneration', 'shield', 'clockmaker', 'area_damage', 'shield_piercing',
   ]);
   const seen = new Set<string>();
   const labels = getCardAbilityDescriptions(card.effects)
@@ -439,6 +446,7 @@ export default function App() {
   const [mindControlPendulum, setMindControlPendulum] = useState<{ event_id: number; target_side: 'player' | 'opponent'; target_unit_id: string } | null>(null);
   const [soulPossessionAnimation, setSoulPossessionAnimation] = useState<NonNullable<BattleInfo['last_soul_possession']> | null>(null);
   const [giantSlayerAnimation, setGiantSlayerAnimation] = useState<NonNullable<BattleInfo['last_giant_slayer']> | null>(null);
+  const [luckAnimation, setLuckAnimation] = useState<NonNullable<BattleInfo['last_luck']> | null>(null);
   const [destroyedCards, setDestroyedCards] = useState<Array<{ card: BattleCard; side: 'player' | 'opponent'; unitId: string }>>([]);
   const [gameResult, setGameResult] = useState<'win' | 'loss' | null>(null);
   const resultTimerStartedRef = useRef(false);
@@ -468,6 +476,7 @@ export default function App() {
   const mindControlEventRef = useRef<number | null>(null);
   const soulPossessionEventRef = useRef<number | null>(null);
   const giantSlayerEventRef = useRef<number | null>(null);
+  const luckEventRef = useRef<number | null>(null);
   const heroEffectEventsRef = useRef<number[]>([]);
   const fatigueEventRef = useRef<number | null>(null);
   const handPointerRef = useRef<{ pointerId: number; card: BattleCard; handKey: string; x: number; y: number; canPlay: boolean } | null>(null);
@@ -1454,6 +1463,15 @@ export default function App() {
   }, [battleInfo?.last_giant_slayer?.event_id, view]);
 
   useEffect(() => {
+    const event = battleInfo?.last_luck;
+    if (!event?.event_id || !event.source_card || view !== 'battle' || luckEventRef.current === event.event_id) return;
+    luckEventRef.current = event.event_id;
+    setLuckAnimation(event);
+    const timer = window.setTimeout(() => setLuckAnimation((current) => current?.event_id === event.event_id ? null : current), 4700);
+    return () => window.clearTimeout(timer);
+  }, [battleInfo?.last_luck?.event_id, view]);
+
+  useEffect(() => {
     const event = battleInfo?.last_summon;
     if (!event?.event_id || view !== 'battle' || summonEventRef.current === event.event_id) return;
     summonEventRef.current = event.event_id;
@@ -1954,6 +1972,33 @@ export default function App() {
                 <div className={`battle-giant-slayer-card victim${getRarityFrameClass(giantSlayerAnimation.victim_card.rarity)}${giantSlayerAnimation.victim_reborn ? ' victim-reborn' : ''}`}>
                   <CardMedia src={giantSlayerAnimation.victim_card.image_url} mediaType={giantSlayerAnimation.victim_card.media_type} alt="" draggable={false} />
                   <b>{giantSlayerAnimation.victim_card.title}</b><small>{giantSlayerAnimation.victim_reborn ? 'ВОЗРОДИЛАСЬ' : 'УНИЧТОЖЕНА · МАКСИМАЛЬНАЯ АТАКА'}</small>
+                </div>
+              </div>
+            </div>}
+            {luckAnimation && <div key={luckAnimation.event_id} className={`battle-luck-animation ${luckAnimation.lucky ? 'is-lucky' : 'is-unlucky'} from-${luckAnimation.source_side}`} role="status" aria-live="polite">
+              <div className="battle-luck-panel">
+                <span className="battle-luck-kicker">▶ СПОСОБНОСТЬ ПРИ РОЗЫГРЫШЕ</span>
+                <strong className="battle-luck-title">🪙 УДАЧА</strong>
+                <div className="battle-luck-stage">
+                  <div className={`battle-luck-card${getRarityFrameClass(luckAnimation.source_card.rarity)}`}>
+                    <CardMedia src={luckAnimation.source_card.image_url} mediaType={luckAnimation.source_card.media_type} alt="" draggable={false} />
+                    <b>{luckAnimation.source_card.title}</b>
+                  </div>
+                  <div className="battle-luck-coin-stage" aria-hidden="true">
+                    <div className="battle-luck-coin">
+                      <span className="battle-luck-coin-face battle-luck-coin-front">★</span>
+                      <span className="battle-luck-coin-face battle-luck-coin-back">✕</span>
+                    </div>
+                    <i className="battle-luck-coin-shadow" />
+                  </div>
+                </div>
+                <div className="battle-luck-result">
+                  <strong>{luckAnimation.lucky ? 'УДАЧНЫЙ БРОСОК!' : 'НЕУДАЧНЫЙ БРОСОК'}</strong>
+                  <p>{luckAnimation.lucky ? 'Атака и здоровье удвоены' : 'Атака и здоровье уменьшены вдвое'}</p>
+                  <div className="battle-luck-stats">
+                    <span>⚔ {luckAnimation.attack_before} → <b>{luckAnimation.attack_after}</b></span>
+                    <span>♥ {luckAnimation.hp_before} → <b>{luckAnimation.hp_after}</b></span>
+                  </div>
                 </div>
               </div>
             </div>}
