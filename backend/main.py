@@ -753,6 +753,7 @@ def _ensure_matchmaking_schema(conn) -> None:
             ("last_mind_control", "JSONB"),
             ("last_soul_possession", "JSONB"),
             ("last_giant_slayer", "JSONB"),
+            ("last_luck", "JSONB"),
             ("winner_id", "TEXT"),
             ("last_attack", "JSONB"),
         ]:
@@ -1297,7 +1298,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "player1_units, player2_units, player1_hero_health, player2_hero_health, last_attack, last_discharge, last_summon, last_resistance_summon, last_ally_shield, last_hero_effects, "
         "player1_turns, player2_turns, player1_hero_ability_used_turn, player2_hero_ability_used_turn, last_hero_ability, "
         "player1_hero_abilities_used, player2_hero_abilities_used, player1_clockmaker_active, player2_clockmaker_active, "
-        "clockmaker_reveal, last_mind_control, last_soul_possession, last_giant_slayer "
+        "clockmaker_reveal, last_mind_control, last_soul_possession, last_giant_slayer, last_luck "
         "FROM miniapp_match_lobbies WHERE status='active' AND (player1_id=%s OR player2_id=%s) "
         "ORDER BY created_at DESC LIMIT 1", (user_id, user_id)
     ).fetchone()
@@ -1311,7 +1312,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
      turn_started_at, p1_ready, p2_ready, game_started_at, p1_played, p2_played, p1_last_burn, p2_last_burn, p1_units, p2_units, p1_hero_health, p2_hero_health, last_attack, last_discharge, last_summon, last_resistance_summon, last_ally_shield, last_hero_effects,
      p1_turns, p2_turns, p1_hero_used_turn, p2_hero_used_turn, last_hero_ability,
      p1_hero_abilities_used, p2_hero_abilities_used, p1_clockmaker_active, p2_clockmaker_active,
-     clockmaker_reveal, last_mind_control, last_soul_possession, last_giant_slayer) = lobby
+     clockmaker_reveal, last_mind_control, last_soul_possession, last_giant_slayer, last_luck) = lobby
     is_first = user_id == p1_id
     opponent_name = p2_name if is_first else p1_name
     opponent_photo = p2_photo if is_first else p1_photo
@@ -1646,6 +1647,22 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
                 "victim_card": victim_cards[0],
             }
 
+    luck_payload = None
+    if isinstance(last_luck, dict) and last_luck.get("event_id"):
+        source_player_id = str(last_luck.get("source_player_id") or "")
+        source_cards = serialize_played_cards([int(last_luck.get("source_card_id") or 0)])
+        if source_cards:
+            luck_payload = {
+                "event_id": last_luck.get("event_id"),
+                "source_side": "player" if source_player_id == str(user_id) else "opponent",
+                "lucky": bool(last_luck.get("lucky", False)),
+                "attack_before": int(last_luck.get("attack_before", 0) or 0),
+                "hp_before": int(last_luck.get("hp_before", 1) or 1),
+                "attack_after": int(last_luck.get("attack_after", 0) or 0),
+                "hp_after": int(last_luck.get("hp_after", 1) or 1),
+                "source_card": source_cards[0],
+            }
+
     first_name = p1_name if first_player_id == p1_id else p2_name
     player_photo_url, player_photo_media_type = _hero_photo_details(conn, user_id, init_data, catalogue)
     opponent_photo_url, opponent_photo_media_type = _hero_photo_details(conn, opponent_id, init_data, catalogue)
@@ -1676,6 +1693,7 @@ def _battle_payload(conn, user_id: str, init_data: str, profile: dict[str, Any])
         "last_mind_control": mind_control_payload,
         "last_soul_possession": soul_possession_payload,
         "last_giant_slayer": giant_slayer_payload,
+        "last_luck": luck_payload,
         "deck_remaining": len(own_deck or []), "charges": own_charges,
         "max_charges": own_max, "is_my_turn": turn_player_id == user_id,
         "turn_player_name": p1_name if turn_player_id == p1_id else p2_name,
@@ -2073,6 +2091,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             mind_control_effect = _card_effect(card, "on_play_mind_control")
             soul_possession_effect = _card_effect(card, "on_play_soul_possession")
             giant_slayer_effect = _card_effect(card, "on_play_giant_slayer")
+            luck_effect = _card_effect(card, "on_play_luck")
             invulnerability_effect = _card_effect(card, "on_play_invulnerability")
             copy_effect = _card_effect(card, "on_play_copy")
             summon_effect = _card_effect(card, "summon")
@@ -2103,6 +2122,7 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             soul_possession_target_unit = None
             soul_possession_event = None
             giant_slayer_event = None
+            luck_event = None
             if ally_shield_effect:
                 if not payload.target_unit_id:
                     raise HTTPException(status_code=409, detail="Выберите союзную карту, которой нужно дать щит.")
@@ -2201,6 +2221,35 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
                 # remain attached to their original battlefield instance.
                 source_unit["shield"] = bool(copy_target_unit.get("shield") or _card_has_effect(copied_card, "shield"))
                 source_unit["rebirth_available"] = bool(copy_target_unit.get("rebirth_available", _card_has_effect(copied_card, "rebirth")))
+
+            # Luck is resolved server-side exactly once. Its result modifies the final
+            # played unit stats (including a copied unit) before it reaches the board
+            # or is consumed by Soul Possession.
+            if luck_effect:
+                attack_before = max(0, int(source_unit.get("attack", 0) or 0))
+                hp_before = max(1, int(source_unit.get("hp", 1) or 1))
+                max_hp_before = max(1, int(source_unit.get("max_hp", hp_before) or hp_before))
+                lucky_result = random.random() < 0.5
+                if lucky_result:
+                    source_unit["attack"] = attack_before * 2
+                    source_unit["hp"] = hp_before * 2
+                    source_unit["max_hp"] = max_hp_before * 2
+                else:
+                    source_unit["attack"] = (attack_before + 1) // 2
+                    source_unit["hp"] = max(1, (hp_before + 1) // 2)
+                    source_unit["max_hp"] = max(1, (max_hp_before + 1) // 2)
+                luck_event = {
+                    "event_id": time.time_ns(),
+                    "source_player_id": str(user_id),
+                    "source_card_id": int(payload.card_id),
+                    "source_unit_id": str(source_unit_id),
+                    "lucky": bool(lucky_result),
+                    "attack_before": attack_before,
+                    "hp_before": hp_before,
+                    "attack_after": int(source_unit["attack"]),
+                    "hp_after": int(source_unit["hp"]),
+                }
+
             if not soul_possession_effect:
                 units.insert(insert_index, source_unit)
                 played[insert_index] = int(source_unit["card_id"])
@@ -2434,13 +2483,13 @@ def play_battle_card(payload: PlayCardRequest) -> dict[str, Any]:
             winner_id = p2 if int(hp1) <= 0 else p1 if int(hp2) <= 0 else None
             if is_p1:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET player1_hand=%s::jsonb, player2_hand=%s::jsonb, player1_deck=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_units=%s::jsonb, player2_units=%s::jsonb, player1_charges=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, player1_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_mind_control=COALESCE(%s::jsonb, last_mind_control), last_soul_possession=COALESCE(%s::jsonb, last_soul_possession), last_giant_slayer=COALESCE(%s::jsonb, last_giant_slayer), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
-                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp1, hp2, fatigue1, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(mind_control_event) if mind_control_event else None, json.dumps(soul_possession_event) if soul_possession_event else None, json.dumps(giant_slayer_event) if giant_slayer_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
+                    "UPDATE miniapp_match_lobbies SET player1_hand=%s::jsonb, player2_hand=%s::jsonb, player1_deck=%s::jsonb, player1_played=%s::jsonb, player2_played=%s::jsonb, player1_units=%s::jsonb, player2_units=%s::jsonb, player1_charges=%s, player1_last_burn=%s::jsonb, player1_hero_health=%s, player2_hero_health=%s, player1_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_mind_control=COALESCE(%s::jsonb, last_mind_control), last_soul_possession=COALESCE(%s::jsonb, last_soul_possession), last_giant_slayer=COALESCE(%s::jsonb, last_giant_slayer), last_luck=COALESCE(%s::jsonb, last_luck), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp1, hp2, fatigue1, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(mind_control_event) if mind_control_event else None, json.dumps(soul_possession_event) if soul_possession_event else None, json.dumps(giant_slayer_event) if giant_slayer_event else None, json.dumps(luck_event) if luck_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
                 )
             else:
                 conn.execute(
-                    "UPDATE miniapp_match_lobbies SET player2_hand=%s::jsonb, player1_hand=%s::jsonb, player2_deck=%s::jsonb, player2_played=%s::jsonb, player1_played=%s::jsonb, player2_units=%s::jsonb, player1_units=%s::jsonb, player2_charges=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player1_hero_health=%s, player2_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_mind_control=COALESCE(%s::jsonb, last_mind_control), last_soul_possession=COALESCE(%s::jsonb, last_soul_possession), last_giant_slayer=COALESCE(%s::jsonb, last_giant_slayer), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
-                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp2, hp1, fatigue2, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(mind_control_event) if mind_control_event else None, json.dumps(soul_possession_event) if soul_possession_event else None, json.dumps(giant_slayer_event) if giant_slayer_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
+                    "UPDATE miniapp_match_lobbies SET player2_hand=%s::jsonb, player1_hand=%s::jsonb, player2_deck=%s::jsonb, player2_played=%s::jsonb, player1_played=%s::jsonb, player2_units=%s::jsonb, player1_units=%s::jsonb, player2_charges=%s, player2_last_burn=%s::jsonb, player2_hero_health=%s, player1_hero_health=%s, player2_fatigue=%s, last_discharge=COALESCE(%s::jsonb, last_discharge), last_summon=COALESCE(%s::jsonb, last_summon), last_ally_shield=COALESCE(%s::jsonb, last_ally_shield), last_mind_control=COALESCE(%s::jsonb, last_mind_control), last_soul_possession=COALESCE(%s::jsonb, last_soul_possession), last_giant_slayer=COALESCE(%s::jsonb, last_giant_slayer), last_luck=COALESCE(%s::jsonb, last_luck), last_hero_effects=%s::jsonb, winner_id=%s, status=CASE WHEN %s::text IS NULL THEN status ELSE 'finished' END, finished_at=CASE WHEN %s::text IS NULL THEN finished_at ELSE %s END WHERE lobby_id=%s",
+                    (json.dumps(hand), json.dumps(enemy_hand), json.dumps(deck), json.dumps(played), json.dumps(enemy_played), json.dumps(units), json.dumps(enemy_units), new_charges, json.dumps(last_burn) if last_burn is not None else None, hp2, hp1, fatigue2, json.dumps(discharge_event) if discharge_event else None, json.dumps(summon_event) if summon_event else None, json.dumps(ally_shield_event) if ally_shield_event else None, json.dumps(mind_control_event) if mind_control_event else None, json.dumps(soul_possession_event) if soul_possession_event else None, json.dumps(giant_slayer_event) if giant_slayer_event else None, json.dumps(luck_event) if luck_event else None, json.dumps(hero_effect_events), winner_id, winner_id, winner_id, time.time(), lobby_id),
                 )
             return {"ok": True, "winner_id": winner_id, "battle": _battle_payload(conn, user_id, payload.init_data, profile) if winner_id is None else None}
     except HTTPException:
@@ -2532,6 +2581,7 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
             if attack_value <= 0:
                 raise HTTPException(status_code=409, detail="Карта с атакой 0 не может атаковать.")
             attacker_has_poison = _unit_has_effect(attacker, catalogue, "poison")
+            attacker_has_shield_piercing = _unit_has_effect(attacker, catalogue, "shield_piercing")
             attacker["attacked_turn"] = turn_no
             attacker["attack_count"] = previous_attack_count + 1
             shield_break_unit_ids = []
@@ -2543,16 +2593,22 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
 
             target_turn_no = int(turns2 if is_p1 else turns1)
 
-            def apply_unit_damage(unit: dict[str, Any], damage: int, unit_turn_no: int, black_lanterns_active: bool) -> None:
+            def apply_unit_damage(
+                unit: dict[str, Any],
+                damage: int,
+                unit_turn_no: int,
+                black_lanterns_active: bool,
+                ignore_shield: bool = False,
+            ) -> None:
                 if damage <= 0:
                     return
                 # The incoming hit may affect either side. Check invulnerability against
                 # the turn counter belonging to the damaged unit, not always the defender.
                 if int(unit.get("invulnerable_until_turn", -1) or -1) >= int(unit_turn_no):
                     return
-                # Shield always absorbs the first incoming hit before any dodge roll.
-                # This is important for Poison: a shielded card loses the shield, not its life.
-                if unit.get("shield"):
+                # Shield Piercing bypasses only the Shield layer. It does not consume
+                # that shield, and it does not bypass Invulnerability or Acrobat.
+                if unit.get("shield") and not ignore_shield:
                     unit["shield"] = False
                     unit["shield_break_event_id"] = int(time.time() * 1000)
                     shield_break_unit_ids.append(str(unit["unit_id"]))
@@ -2604,7 +2660,10 @@ def attack_battle_card(payload: AttackRequest) -> dict[str, Any]:
                 # are resolved independently for every card caught in the area hit.
                 for hit_target in list(hit_targets):
                     hit_damage = max(1, int(hit_target.get("hp", 0) or 0)) if attacker_has_poison else attack_value
-                    apply_unit_damage(hit_target, hit_damage, target_turn_no, enemy_black_lanterns)
+                    apply_unit_damage(
+                        hit_target, hit_damage, target_turn_no, enemy_black_lanterns,
+                        ignore_shield=attacker_has_shield_piercing,
+                    )
                     if int(hit_target.get("hp", 0) or 0) <= 0:
                         if _unit_has_effect(attacker, catalogue, "mercenary"):
                             attacker["attack"] = int(attacker.get("attack", attack_value)) + 1
